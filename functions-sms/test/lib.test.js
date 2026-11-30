@@ -223,3 +223,48 @@ test('a reply is matched to the client last texted at that number, else the one 
   assert.equal((await lib.processInbound(Object.assign({}, base, { MessageSid: '' }), dep())).error, 'No message id');
   assert.equal((await lib.processInbound(Object.assign({}, base, { Body: 'x'.repeat(5000) }), dep())).doc.body.length, 1600);
 });
+
+// ---- linking Twilio from the CMS ----
+const SID = 'AC' + 'a1'.repeat(16), TOKEN = 'f0'.repeat(16);
+function twilioStub(o = {}) {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, method: init.method, auth: init.headers.Authorization, body: init.body || '' });
+    const ok = init.headers.Authorization === 'Basic ' + Buffer.from(SID + ':' + TOKEN).toString('base64');
+    const j = (status, data) => ({ ok: status < 300, status, json: async () => data });
+    if (!ok) return j(401, { message: 'Authenticate' });
+    if (/\/Accounts\/[^/]+\.json$/.test(url)) return j(200, { sid: SID, friendly_name: 'Worn Gundidj', status: o.accStatus || 'active', type: o.type || 'Full' });
+    if (/IncomingPhoneNumbers\.json/.test(url)) return j(200, { incoming_phone_numbers: o.numbers || [{ sid: 'PN1', phone_number: '+61412345678', friendly_name: 'Main', capabilities: { sms: true } }] });
+    if (/IncomingPhoneNumbers\/PN\w+\.json$/.test(url)) return o.webhookFail ? j(400, { message: 'nope' }) : j(200, { sid: 'PN1' });
+    return j(404, {});
+  };
+  return { fetchImpl, calls };
+}
+test('link Twilio: checks the login with Twilio, picks the SMS number, sets its reply address', async () => {
+  const { fetchImpl, calls } = twilioStub();
+  const r = await lib.linkTwilio({ accountSid: SID, authToken: TOKEN }, { fetch: fetchImpl, webhookUrl: 'https://australia-southeast1-demo.cloudfunctions.net/receiveSms', teamId: 'worngundidj' });
+  assert.equal(r.state, 'linked');
+  assert.equal(r.private.accountSid, SID); assert.equal(r.private.authToken, TOKEN); assert.equal(r.private.from, '+61412345678'); assert.equal(r.private.numberSid, 'PN1');
+  assert.equal(r.status.from, '+61412345678'); assert.equal(r.status.webhookSet, true); assert.equal(r.status.account, 'ACa1…a1a1');
+  assert.ok(!JSON.stringify(r.status).includes(TOKEN) && !JSON.stringify(r.status).includes(SID), 'the public status has no secret');
+  const set = calls.find(c => c.method === 'POST');
+  assert.ok(set && /IncomingPhoneNumbers\/PN1\.json$/.test(set.url));
+  assert.equal(new URLSearchParams(set.body).get('SmsUrl'), 'https://australia-southeast1-demo.cloudfunctions.net/receiveSms?team=worngundidj');
+  assert.equal(new URLSearchParams(set.body).get('SmsMethod'), 'POST');
+});
+test('link Twilio: wrong details, a closed account or no SMS number are explained; several numbers → choose one', async () => {
+  const d = o => ({ fetch: twilioStub(o).fetchImpl, webhookUrl: 'https://x/receiveSms', teamId: 'worngundidj' });
+  assert.match((await lib.linkTwilio({ accountSid: 'nope', authToken: TOKEN }, d())).error, /Account SID/);
+  assert.match((await lib.linkTwilio({ accountSid: SID, authToken: 'short' }, d())).error, /Auth Token/);
+  assert.match((await lib.linkTwilio({ accountSid: SID, authToken: 'e0'.repeat(16) }, d())).error, /didn't accept/);
+  assert.match((await lib.linkTwilio({ accountSid: SID, authToken: TOKEN }, d({ accStatus: 'suspended' }))).error, /suspended/);
+  assert.match((await lib.linkTwilio({ accountSid: SID, authToken: TOKEN }, d({ numbers: [] }))).error, /no phone number that can send texts/);
+  const two = [{ sid: 'PN1', phone_number: '+61412345678', capabilities: { sms: true } }, { sid: 'PN2', phone_number: '+61498765432', capabilities: { sms: true } }, { sid: 'PN3', phone_number: '+61355615315', capabilities: { sms: false } }];
+  const c = await lib.linkTwilio({ accountSid: SID, authToken: TOKEN }, d({ numbers: two }));
+  assert.equal(c.state, 'choose-number'); assert.deepEqual(c.numbers.map(n => n.number), ['+61412345678', '+61498765432']);
+  const p = await lib.linkTwilio({ accountSid: SID, authToken: TOKEN, from: '0498 765 432' }, d({ numbers: two }));
+  assert.equal(p.state, 'linked'); assert.equal(p.private.from, '+61498765432'); assert.equal(p.private.numberSid, 'PN2');
+  assert.match((await lib.linkTwilio({ accountSid: SID, authToken: TOKEN, from: '0400 000 000' }, d({ numbers: two }))).error, /isn't a number on this Twilio account/);
+  const w = await lib.linkTwilio({ accountSid: SID, authToken: TOKEN }, d({ webhookFail: true }));
+  assert.equal(w.state, 'linked'); assert.equal(w.status.webhookSet, false); assert.match(w.status.webhookError, /nope/);
+});

@@ -168,7 +168,29 @@ managers and supervisors, who put it on the right file or dismiss it.
   open the file can see it. Restricted files and files hidden because of a conflict of interest stay
   hidden in the CMS. As with case notes, the cloud copy is readable by anyone signed in to the team.
 
-### Steps (after steps 1–8 above)
+### Easiest: link Twilio from the CMS (no keys in GitHub)
+1. **Deploy the text service once.** Firebase must be on the Blaze plan. In GitHub, go to Actions → *Firebase: test &
+   publish* → Run workflow, tick **Also deploy the SMS text service**, and run it. The GitHub variables
+   `HANDBOOK_URL` and `APP_URL` must be set (DEPLOY-FIREBASE.md, step 4). No `SMS_*` secrets and no
+   `SMS_FROM` are needed for this route: if none are set, the deploy stores a placeholder.
+2. **In Twilio:** buy an Australian **mobile** number with SMS (Phone Numbers → Buy a number). Twilio first asks
+   for your business details and proof of an Australian address. Upgrade from the trial before texting clients.
+3. **In the CMS:** sign in as the System Manager, go to **Settings → 🔗 Link Twilio**, enter the **Account SID**
+   (starts with `AC`) and the **Auth Token** (both on the Twilio Console home page, under *Account info*), then
+   press **Link Twilio**. The text service then:
+   * checks the login with Twilio;
+   * picks the account's SMS number (or asks which one, if there are several);
+   * **points the number's incoming texts at the CMS** (`receiveSms?team=…`), so there's nothing to set in Twilio;
+   * keeps the login in `teams/{team}/smsPrivate`, which no browser can read or write. The CMS only
+     shows the masked account and the number.
+4. **Turn it on:** Settings → 📱 Automatic texts → tick **💬 Two-way texts with clients (Twilio)**, then test (T7 below).
+
+Each team links its own Twilio account (the Spare and Test teams can use separate numbers). Once linked, that
+team's texts, both automatic and workers', go through it, whatever `SMS_PROVIDER` says. To change the token
+(for example after rotating it in Twilio), link again. **Unlink** removes the stored login. Never send the
+Auth Token by email or chat; if it has been, rotate it in Twilio (Account → API keys & tokens) and link again.
+
+### Steps by hand, with GitHub secrets (after steps 1–8 above)
 **T1. Twilio account.** Sign up at twilio.com, add credit and turn auto-recharge off. A **trial**
 account can only text numbers you have verified, which is fine for testing. Note the **Account
 SID** and **Auth Token** from the Console home page.
@@ -215,6 +237,10 @@ Dashboard. Then text the number from a phone that isn't on any file: it should a
 **Unmatched texts**. Finally reply `STOP`, check the file says texts are off, then reply `START`.
 
 ### Troubleshooting two-way texts
+* **Link Twilio says "The text service didn't answer".** The text service isn't deployed, or is an older version.
+  Run the deploy with the SMS box ticked (step 1 of the easiest route above).
+* **Link Twilio says "Twilio didn't accept…".** Use the *current* Auth Token. Rotating it in Twilio stops the old one.
+* **"Replies aren't set up yet".** The number's webhook couldn't be set automatically. Set it by hand (T5).
 * **Replies never arrive.** Twilio Console → Monitor → Logs → Errors.
   * **403**: the signature didn't match. `SMS_WEBHOOK_URL` must be exactly the address in step T5,
     without `?team=…`, and `SMS_API_KEY` must be the current Auth Token. Redeploy after changing

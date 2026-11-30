@@ -125,6 +125,26 @@ for (const file of Object.keys(RULES)) {
   await check(f + ' replies: a reply on one client\'s file cannot be moved to another', assertFails(updateDoc(doc(sys, T + '/smsInbox/IN1'), { clientId: 'c2', matchedBy: 'manual' })));
   await check(f + ' replies: an unmatched reply can be put on a client\'s file', assertSucceeds(updateDoc(doc(sys, T + '/smsInbox/IN2'), { clientId: 'c2', matchedBy: 'manual', assignedBy: 'Jon Benson', assignedAt: '2026-11-23T10:06:00Z', status: 'new' })));
   await check(f + ' replies: …or dismissed', assertSucceeds(updateDoc(doc(sys, T + '/smsInbox/IN2'), { status: 'dismissed' })));
+  // linking Twilio: hand over the login once; it can never be read back from a browser
+  const linkReq = { action: 'link', accountSid: 'AC' + 'a'.repeat(32), authToken: 'b'.repeat(32), from: '', requestedBy: 'u-sys', requestedByName: 'Jon', requestedAt: 'x' };
+  await env.withSecurityRulesDisabled(async ctx => { const d = ctx.firestore();
+    await setDoc(doc(d, T + '/smsPrivate/twilio'), { accountSid: 'AC' + 'a'.repeat(32), authToken: 'b'.repeat(32), from: '+61412345678' });
+    await setDoc(doc(d, T + '/smsLink/status'), { linked: true, account: 'ACaa…aaaa', from: '+61412345678' }); });
+  await check(f + ' Twilio link: the System Manager can hand over the login (a link request)', assertSucceeds(setDoc(doc(sys, T + '/smsLinkRequests/L1'), linkReq)));
+  await check(f + ' Twilio link: nobody can read a link request back, change or delete it', Promise.all([
+    assertFails(getDoc(doc(sys, T + '/smsLinkRequests/L1'))), assertFails(getDocs(collection(sys, T + '/smsLinkRequests'))),
+    assertFails(updateDoc(doc(sys, T + '/smsLinkRequests/L1'), { from: 'x' })), assertFails(deleteDoc(doc(sys, T + '/smsLinkRequests/L1')))]));
+  await check(f + ' Twilio link: the stored login can never be read or written from a browser', Promise.all([
+    assertFails(getDoc(doc(sys, T + '/smsPrivate/twilio'))), assertFails(getDocs(collection(sys, T + '/smsPrivate'))),
+    assertFails(setDoc(doc(sys, T + '/smsPrivate/twilio'), { authToken: 'x' })), assertFails(getDoc(doc(wkr, T + '/smsPrivate/twilio'))), assertFails(getDoc(doc(anon, T + '/smsPrivate/twilio')))]));
+  await check(f + ' Twilio link: staff can read the status (nothing secret in it) but not write it', Promise.all([
+    assertSucceeds(getDoc(doc(wkr, T + '/smsLink/status'))), assertFails(setDoc(doc(sys, T + '/smsLink/status'), { linked: true })), assertFails(getDoc(doc(anon, T + '/smsLink/status')))]));
+  await check(f + ' Twilio link: a request must be for oneself, a known action, and nothing extra', Promise.all([
+    assertFails(setDoc(doc(sys, T + '/smsLinkRequests/L2'), { ...linkReq, requestedBy: 'u-wkr' })),
+    assertFails(setDoc(doc(sys, T + '/smsLinkRequests/L3'), { ...linkReq, action: 'steal' })),
+    assertFails(setDoc(doc(sys, T + '/smsLinkRequests/L4'), { ...linkReq, extra: 1 })),
+    assertFails(setDoc(doc(anon, T + '/smsLinkRequests/L5'), linkReq))]));
+  if (file === 'strict.rules') await check(f + ' (strict) only the System Manager can make a Twilio link request', assertFails(setDoc(doc(wkr, T + '/smsLinkRequests/L6'), { ...linkReq, requestedBy: 'u-wkr' })));
   await check(f + ' System Manager can switch automatic texts on', assertSucceeds(setDoc(doc(sys, T + '/smsConfig/settings'), { autoHandbook: true, updatedBy: 'Jon', updatedAt: 'x' })));
   if (file === 'strict.rules') await check(f + ' (strict) a worker cannot switch it', assertFails(setDoc(doc(wkr, T + '/smsConfig/settings'), { autoHandbook: false })));
   await check(f + ' signed-out cannot read the switch', assertFails(getDoc(doc(anon, T + '/smsConfig/settings'))));
@@ -153,7 +173,7 @@ for (const file of Object.keys(RULES)) {
     await check(f + ' (strict) a worker cannot review ideas', assertFails(updateDoc(doc(wkr, T + '/ideas/i1'), { status: 'done' })));
   }
   // ── client intake forms (signed-out client) ──
-  const later = Timestamp.fromDate(new Date(Date.now() + 7 * 864e5)), past = Timestamp.fromDate(new Date(Date.now() - 1000));
+  const later = Timestamp.fromDate(new Date(Date.now() + 7 * 864e5)), past = Timestamp.fromDate(new Date(Date.now() - 3600 * 1000));   // an hour ago (a second ago was too close: a small clock difference with the emulator made it flaky)
   const form = { linkId: 'L1nkL1nkL1nkL1nkL1nk', clientId: 'c1', status: 'open', expiresAt: later, answers: { fullName: 'Jordan Citizen', phone: '0491570156' }, createdBy: 'u-wkr' };
   const CL = 'C0nsentC0nsentC0nsent1';
   const PNG = 'data:image/png;base64,' + 'iVBORw0KGgo='.repeat(40);
@@ -406,7 +426,7 @@ for (const file of Object.keys(RULES)) {
   const others = [['a Worn Gundidj account', wgM, [TT, TS]], ['a Test team account', testM, [T, TS]], ['a Spare team account', spareM, [T, TT]], ['an account removed from every team', none, [T, TT, TS]]];
   for (const [who, ctx, teams] of others) for (const tp of teams) {
     await check(f + ` teams: ${who} cannot read, list or write ${tp}`, Promise.all([
-      ...['clients', 'notes', 'timelogs', 'referrals', 'staff', 'auditlog', 'calevents', 'walkins', 'intakeForms', 'consentForms', 'smsOutbox', 'appConfig', 'userAccess', 'chatMsgs', 'ideas', 'workersList', 'policies', 'fpho', 'resources', 'smsConfig', 'smsUsage', 'smsInbox', 'smsOptOut', 'roles', 'workflowTasks', 'chatConvs', 'coi']
+      ...['clients', 'notes', 'timelogs', 'referrals', 'staff', 'auditlog', 'calevents', 'walkins', 'intakeForms', 'consentForms', 'smsOutbox', 'appConfig', 'userAccess', 'chatMsgs', 'ideas', 'workersList', 'policies', 'fpho', 'resources', 'smsConfig', 'smsUsage', 'smsInbox', 'smsOptOut', 'smsLink', 'smsPrivate', 'roles', 'workflowTasks', 'chatConvs', 'coi']
         .map(c => assertFails(getDocs(collection(ctx, tp + '/' + c)))),
       assertFails(getDoc(doc(ctx, tp + '/clients/tt1'))), assertFails(getDoc(doc(ctx, tp + '/clients/seed'))),
       assertFails(setDoc(doc(ctx, tp + '/clients/evil'), client('evil'))), assertFails(setDoc(doc(ctx, tp + '/notes/evil'), { id: 'evil', text: 'x' })),

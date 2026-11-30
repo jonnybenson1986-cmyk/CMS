@@ -272,5 +272,64 @@ async function processInbound(p, deps) {
   };
 }
 
-module.exports = { givenName, normaliseMessage, twilioSignature, validTwilioSignature, optOutWord, inboundNumber, processInbound, MESSAGE_MAX_CHARS, MESSAGE_MAX_PARTS, INBOUND_MAX_CHARS, teamLinkPart, auMobile, toE164, maskPhone, firstName, handbookMessage, intakeMessage, toGsm, smsParts, budgetMonth, processRequest, providerRequest, sendViaProvider,
+// ---- Linking Twilio from the CMS (Settings → Link Twilio) ----------------------------------------
+// A System Manager enters the Account SID and Auth Token (and, optionally, which number) once. This
+// checks them with Twilio, picks the account's SMS number, points that number's incoming texts at
+// receiveSms, and returns what to keep: the login (kept where no browser can read it) and a public
+// status with nothing secret in it.
+const TWILIO_SID = /^AC[0-9a-fA-F]{32}$/, TWILIO_TOKEN = /^[0-9a-fA-F]{32}$/;
+const maskSid = s => (s ? String(s).slice(0, 4) + '…' + String(s).slice(-4) : '');
+function twilioNumber(v) {            // what a person typed → +61… (an Australian mobile) or +digits
+  const m = auMobile(v); if (m) return toE164(m);
+  const d = String(v || '').replace(/[^\d+]/g, ''); return d ? (d.startsWith('+') ? d : '+' + d) : '';
+}
+async function _twilio(fetchImpl, sid, token, method, path, form) {
+  const init = { method, headers: { Authorization: 'Basic ' + Buffer.from(sid + ':' + token).toString('base64') } };
+  if (form) { init.headers['Content-Type'] = 'application/x-www-form-urlencoded'; init.body = new URLSearchParams(form).toString(); }
+  const res = await fetchImpl('https://api.twilio.com/2010-04-01/Accounts/' + encodeURIComponent(sid) + path, init);
+  let data = {}; try { data = await res.json(); } catch (_) {}
+  return { ok: res.ok, status: res.status, data: data || {} };
+}
+//   req  — { accountSid, authToken, from? }
+//   deps — { fetch, webhookUrl (receiveSms, no query), teamId }
+// → { state:'linked', private, status } | { state:'choose-number', numbers } | { state:'error', error }
+async function linkTwilio(req, deps) {
+  const err = e => ({ state: 'error', error: e });
+  const sid = String(req.accountSid || '').trim(), token = String(req.authToken || '').trim();
+  if (!TWILIO_SID.test(sid)) return err('That isn\'t a Twilio Account SID. It starts with AC and is 34 characters long (Twilio Console → Account info).');
+  if (!TWILIO_TOKEN.test(token)) return err('That isn\'t a Twilio Auth Token. It is 32 letters and numbers (Twilio Console → Account info → Auth Token).');
+  const f = deps.fetch || fetch;
+  let acc;
+  try { acc = await _twilio(f, sid, token, 'GET', '.json'); } catch (e) { return err('Couldn\'t reach Twilio — try again in a minute.'); }
+  if (acc.status === 401 || acc.status === 404) return err('Twilio didn\'t accept that Account SID and Auth Token. Check both, and use the current Auth Token (if it was changed, the old one stops working).');
+  if (!acc.ok) return err('Twilio said: ' + String(acc.data.message || acc.status).slice(0, 200));
+  if (acc.data.status && acc.data.status !== 'active') return err('This Twilio account is ' + acc.data.status + '.');
+  const nums = await _twilio(f, sid, token, 'GET', '/IncomingPhoneNumbers.json?PageSize=50');
+  if (!nums.ok) return err('Couldn\'t read the account\'s phone numbers: ' + String(nums.data.message || nums.status).slice(0, 200));
+  const sms = (nums.data.incoming_phone_numbers || []).filter(n => n && n.phone_number && (!n.capabilities || n.capabilities.sms !== false))
+    .map(n => ({ sid: n.sid, number: n.phone_number, name: n.friendly_name || '' }));
+  const wanted = twilioNumber(req.from);
+  let pick;
+  if (wanted) { pick = sms.find(n => n.number === wanted); if (!pick) return err(`${wanted} isn't a number on this Twilio account that can send texts.`); }
+  else if (sms.length === 1) pick = sms[0];
+  else if (!sms.length) return err('This Twilio account has no phone number that can send texts yet. In Twilio: Phone Numbers → Buy a number → Australia → SMS → a mobile number. Then link again.');
+  else return { state: 'choose-number', numbers: sms.map(n => ({ number: n.number, name: n.name })) };
+  // Point the number's incoming texts at receiveSms (?team= says which team's number it is).
+  let webhookSet = false, webhookError = '';
+  if (deps.webhookUrl) {
+    try {
+      const w = await _twilio(f, sid, token, 'POST', '/IncomingPhoneNumbers/' + encodeURIComponent(pick.sid) + '.json', { SmsUrl: deps.webhookUrl + '?team=' + deps.teamId, SmsMethod: 'POST' });
+      webhookSet = w.ok; if (!w.ok) webhookError = String(w.data.message || w.status).slice(0, 200);
+    } catch (e) { webhookError = 'Couldn\'t reach Twilio'; }
+  } else webhookError = 'The text service doesn\'t know its own address';
+  const now = new Date().toISOString();
+  return {
+    state: 'linked',
+    private: { accountSid: sid, authToken: token, from: pick.number, numberSid: pick.sid, webhookUrl: deps.webhookUrl || '', linkedAt: now },
+    status: { linked: true, state: 'linked', account: maskSid(sid), accountName: String(acc.data.friendly_name || '').slice(0, 100), trial: acc.data.type === 'Trial',
+      from: pick.number, webhookSet, webhookError, at: now, numbers: [] },
+  };
+}
+
+module.exports = { linkTwilio, twilioNumber, maskSid, givenName, normaliseMessage, twilioSignature, validTwilioSignature, optOutWord, inboundNumber, processInbound, MESSAGE_MAX_CHARS, MESSAGE_MAX_PARTS, INBOUND_MAX_CHARS, teamLinkPart, auMobile, toE164, maskPhone, firstName, handbookMessage, intakeMessage, toGsm, smsParts, budgetMonth, processRequest, providerRequest, sendViaProvider,
   HOURLY_CAP, DEFAULT_MONTHLY_BUDGET, DEFAULT_COST_PER_PART };

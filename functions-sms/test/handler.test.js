@@ -184,3 +184,50 @@ test('a reply: signature checked, matched to the client, kept, audited; STOP/STA
   const f7 = sms('SM00000000000000000007', '+61491570157', 'ok');
   assert.equal((await call(f7, { env: { webhookUrl: '' }, sig: lib.twilioSignature(TOKEN, 'https://receivesms-xyz.a.run.app/?team=worngundidj', f7) })).code, 200);
 });
+
+// ---- linking Twilio from the CMS ----
+test('link request: only a System Manager; the token is kept privately and the request deleted; replies then use the linked login', async () => {
+  const { handleLinkRequest, twilioCredsFor } = require('../handler');
+  const { store, snap, db } = memoryFirestore();
+  const T = 'teams/worngundidj';
+  store.set(T + '/staff/list', { list: [{ email: 'jon.benson@worngundidj.org.au', role: 'sysmanager' }, { email: 'sam.worker@worngundidj.org.au', role: 'worker' }] });
+  const SID = 'AC' + 'b2'.repeat(16), TOKEN = 'c3'.repeat(16);
+  const fetchImpl = async (url, init) => { const j = (s, d) => ({ ok: s < 300, status: s, json: async () => d });
+    if (init.headers.Authorization !== 'Basic ' + Buffer.from(SID + ':' + TOKEN).toString('base64')) return j(401, {});
+    if (/\/Accounts\/[^/]+\.json$/.test(url)) return j(200, { status: 'active', type: 'Trial', friendly_name: 'WG' });
+    if (/IncomingPhoneNumbers\.json/.test(url)) return j(200, { incoming_phone_numbers: [{ sid: 'PN9', phone_number: '+61412345678', capabilities: { sms: true } }] });
+    return j(200, {}); };
+  const env = { db, fetch: fetchImpl, webhookUrl: 'https://australia-southeast1-demo.cloudfunctions.net/receiveSms',
+    auth: { getUser: async (uid) => ({ email: { u1: 'jon.benson@worngundidj.org.au', u2: 'sam.worker@worngundidj.org.au' }[uid] }) } };
+  const fire = async (id, data) => { store.set(T + '/smsLinkRequests/' + id, data); const r = await handleLinkRequest(snap(T + '/smsLinkRequests/' + id), 'worngundidj', env); return r; };
+
+  // a worker cannot link; the request (with the token) is deleted anyway
+  await fire('r1', { action: 'link', accountSid: SID, authToken: TOKEN, requestedBy: 'u2', requestedByName: 'Sam Worker' });
+  assert.equal(store.get(T + '/smsPrivate/twilio'), undefined);
+  assert.match(store.get(T + '/smsLink/status').lastError, /Only the System Manager/);
+  assert.equal(store.get(T + '/smsLinkRequests/r1'), undefined, 'request deleted');
+
+  // the System Manager links it
+  await fire('r2', { action: 'link', accountSid: SID, authToken: TOKEN, requestedBy: 'u1', requestedByName: 'Jon Benson' });
+  const priv = store.get(T + '/smsPrivate/twilio'), st = store.get(T + '/smsLink/status');
+  assert.equal(priv.authToken, TOKEN); assert.equal(priv.from, '+61412345678'); assert.equal(priv.webhookUrl, env.webhookUrl);
+  assert.equal(st.linked, true); assert.equal(st.trial, true); assert.equal(st.by, 'Jon Benson'); assert.ok(!JSON.stringify(st).includes(TOKEN));
+  assert.equal(store.get(T + '/smsLinkRequests/r2'), undefined, 'request deleted');
+  const audits = [...store.keys()].filter(k => k.startsWith(T + '/auditlog/')).map(k => store.get(k));
+  assert.ok(audits.some(a => a.action === 'Twilio linked' && !a.detail.includes(TOKEN)));
+  assert.equal((await twilioCredsFor(db, 'worngundidj')).accountSid, SID);
+
+  // a reply signed with the LINKED token is accepted, even though the function's own provider is clicksend
+  const fields = { MessageSid: 'SM' + '1'.repeat(32), From: '+61491570156', To: '+61412345678', Body: 'hi', NumMedia: '0' };
+  const url = env.webhookUrl + '?team=worngundidj';
+  const res = { code: 0, status(c) { this.code = c; return this; }, set() { return this; }, send() { return this; } };
+  await handleInbound({ method: 'POST', body: fields, query: { team: 'worngundidj' }, originalUrl: '/?team=worngundidj', get: h => ({ 'x-twilio-signature': lib.twilioSignature(TOKEN, url, fields) })[h.toLowerCase()] }, res,
+    { db, authToken: 'not-the-token', webhookUrl: '', provider: 'clicksend', teamCreds: (t) => twilioCredsFor(db, t) });
+  assert.equal(res.code, 200);
+  assert.ok(store.get(T + '/smsInbox/' + fields.MessageSid));
+
+  // unlink
+  await fire('r3', { action: 'unlink', requestedBy: 'u1', requestedByName: 'Jon Benson' });
+  assert.equal(store.get(T + '/smsPrivate/twilio'), undefined); assert.equal(store.get(T + '/smsLink/status').linked, false);
+  assert.equal(await twilioCredsFor(db, 'worngundidj'), null);
+});

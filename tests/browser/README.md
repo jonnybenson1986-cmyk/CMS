@@ -25,6 +25,7 @@ node tests/browser/removeworker.cjs    # Settings → Remove a worker's name: wo
 node tests/browser/mensgroup-eoc.cjs   # Men's Group sessions count toward SEWB episodes of care (retrospective)
 node tests/browser/kpitotal.cjs        # Annual KPI: total of completed episodes including partial (Reports, funding report, Dashboard)
 node tests/browser/cmsemail.cjs        # handbook / intake / consent / feedback emails sent from the CMS with the time logged
+node tests/browser/twiliolink.cjs      # Settings → Link Twilio: the login goes once to the text service, never shown or kept
 node tests/browser/mensgroup.cjs        # Men's Group page: session notes from the Session Log, filters, links both ways
 node tests/browser/teams.cjs            # teams: each team kept apart, switching, the owner's Teams card, the lock
 node --test tests/unit/data-health.test.js   # the scoring engine on its own (no browser)
