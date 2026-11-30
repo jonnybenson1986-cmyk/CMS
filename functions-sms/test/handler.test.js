@@ -201,11 +201,14 @@ test('link request: only a System Manager; the token is kept privately and the r
     auth: { getUser: async (uid) => ({ email: { u1: 'jon.benson@worngundidj.org.au', u2: 'sam.worker@worngundidj.org.au' }[uid] }) } };
   const fire = async (id, data) => { store.set(T + '/smsLinkRequests/' + id, data); const r = await handleLinkRequest(snap(T + '/smsLinkRequests/' + id), 'worngundidj', env); return r; };
 
+  // a request left over from before the text service was running (it would never be delivered) …
+  store.set(T + '/smsLinkRequests/stale', { action: 'link', accountSid: SID, authToken: TOKEN, requestedBy: 'u1', requestedAt: '2026-11-30T01:00:00.000Z' });
   // a worker cannot link; the request (with the token) is deleted anyway
   await fire('r1', { action: 'link', accountSid: SID, authToken: TOKEN, requestedBy: 'u2', requestedByName: 'Sam Worker' });
   assert.equal(store.get(T + '/smsPrivate/twilio'), undefined);
   assert.match(store.get(T + '/smsLink/status').lastError, /Only the System Manager/);
   assert.equal(store.get(T + '/smsLinkRequests/r1'), undefined, 'request deleted');
+  assert.equal(store.get(T + '/smsLinkRequests/stale'), undefined, '… is removed when the next request arrives');
 
   // the System Manager links it
   await fire('r2', { action: 'link', accountSid: SID, authToken: TOKEN, requestedBy: 'u1', requestedByName: 'Jon Benson' });

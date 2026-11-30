@@ -69,7 +69,8 @@ exports.sendHandbookSms = onDocumentCreated(
 // Twilio → a client's reply. Public URL (Twilio must reach it); every request must carry a valid
 // Twilio signature, which only Twilio (holding the auth token) can make.
 exports.receiveSms = onRequest(
-  { region: REGION, secrets: [SMS_API_KEY], maxInstances: 5 },
+  // invoker 'public': Twilio must be able to call it. Every request still needs a valid Twilio signature.
+  { region: REGION, secrets: [SMS_API_KEY], maxInstances: 5, invoker: 'public' },
   (req, res) => handleInbound(req, res, { db: admin.firestore(), authToken: SMS_API_KEY.value(), webhookUrl: SMS_WEBHOOK_URL.value(), provider: SMS_PROVIDER.value(),
     teamCreds: (teamId) => twilioCredsFor(admin.firestore(), teamId) })
     .catch((e) => { console.error('receiveSms', e); res.status(500).send('Error'); }));
