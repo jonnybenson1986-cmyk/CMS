@@ -8,6 +8,7 @@ GitHub, not by hand: **`.github/workflows/firebase-deploy.yml`**.
 | A pull request changes the rules | The rules tests run (both rule files, Firestore emulator) and the text-service tests. A red ✗ means don't merge. |
 | It is **merged to main** | The tests run again, then `firestore.rules` is **published** to `worn-gundidj-cms`. |
 | You run it by hand with *Also deploy the SMS text service* ticked | The rules are published **and** the SMS function (`functions:sms` only). |
+| A merge to main changes the website (`site/`) or `firebase.json` | **`.github/workflows/firebase-hosting.yml`** publishes `site/` to **Firebase Hosting**: https://worn-gundidj-cms.web.app |
 
 Nothing is published until step 1 is done — until then the "Publish" step fails
 with a clear message and nothing changes.
@@ -21,6 +22,7 @@ with a clear message and nothing changes.
    * For the SMS text service as well: **Cloud Functions Admin**, **Service
      Account User**, **Secret Manager Admin**, **Artifact Registry
      Administrator**, **Cloud Build Editor**.
+   * For the website on Firebase Hosting: **Firebase Hosting Admin**.
 3. Open the account → *Keys → Add key → Create new key → JSON*. A file downloads.
 4. GitHub → the CMS repository → *Settings → Secrets and variables → Actions →
    New repository secret*: name **`FIREBASE_SERVICE_ACCOUNT`**, value = the
@@ -122,3 +124,28 @@ GitHub → *Settings → Secrets and variables → Actions*:
   `--only firestore:rules` and `--only functions:sms`.
 * `firestore.rules.strict` is tested on every change but **not** published —
   it needs the role functions first (SECURITY-DEPLOY.md).
+
+## The website on Firebase Hosting
+
+The CMS is published to **https://worn-gundidj-cms.web.app** (and `worn-gundidj-cms.firebaseapp.com`) by
+`.github/workflows/firebase-hosting.yml`. This happens on every merge that changes `site/` or `firebase.json`,
+or when you run it by hand (Actions → *Firebase: publish the website* → Run workflow). `firebase.json → hosting` matches
+`netlify.toml`: only `site/` is published, the short links `/hb`, `/i` and `/c` are the same, and so are the security
+headers and the sign-in pop-up rule. The Netlify address keeps working until you turn it off, and both use the same
+Firebase database.
+
+**Once, before first use:**
+1. **Give the deploy key the Hosting role.** Google Cloud Console → IAM → the `github-deploy` service account →
+   add **Firebase Hosting Admin**.
+2. **Outlook / Email sign-in at the new address.** Azure Portal → App registrations → the CMS app →
+   Authentication → *Single-page application* → add the redirect URI
+   `https://worn-gundidj-cms.web.app/auth-redirect.html` → Save. Until then, Outlook and Email only work at the
+   Netlify address.
+3. **Firebase sign-in** already allows `worn-gundidj-cms.web.app` and `.firebaseapp.com` (Authentication →
+   Settings → Authorised domains). Nothing to do.
+4. **Staff sign in once at the new address.** Each address is its own "site" to the browser, so things kept on a
+   device (the full-screen choice, drafts not yet sent) don't carry over. Everything in the cloud does.
+
+**Links in texts.** If the repository variables `APP_URL` / `HANDBOOK_URL` aren't set, the text-service deploy uses
+the Firebase Hosting address, once it's live. To keep texts pointing at the Netlify address instead, set those two
+variables (step 4).

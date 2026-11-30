@@ -1,0 +1,76 @@
+# Worn Gundidj CMS — publish the website (site/) to Firebase Hosting.
+#
+#   • Every merge to main that changes the website (site/…) or firebase.json: the site is
+#     published to https://worn-gundidj-cms.web.app (and .firebaseapp.com).
+#   • Actions → "Firebase: publish the website" → Run workflow: publish it now.
+#
+# Only site/ is published (firebase.json → hosting.public). The short links (/hb, /i, /c), the
+# security headers and the sign-in pop-up rule match netlify.toml, so the CMS works the same at
+# either address. Uses the same deploy key as the rules (FIREBASE_SERVICE_ACCOUNT); that service
+# account needs the "Firebase Hosting Admin" role — see docs/DEPLOY-FIREBASE.md.
+
+name: "Firebase: publish the website"
+
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'firebase.json', '.github/workflows/firebase-hosting.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firebase-publish          # one Firebase publish at a time (shared with the rules / text service)
+  cancel-in-progress: false
+
+env:
+  FIREBASE_PROJECT: worn-gundidj-cms
+
+jobs:
+  hosting:
+    name: Publish the website
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Use the deploy key
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA" ]; then
+            echo "::error::The FIREBASE_SERVICE_ACCOUNT secret isn't set. See docs/DEPLOY-FIREBASE.md (step 1)."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+      - name: Publish site/ to Firebase Hosting
+        run: |
+          if ! npx --yes firebase-tools@13 deploy --only hosting --project "$FIREBASE_PROJECT" --non-interactive --message "GitHub ${GITHUB_SHA::7}" 2>&1 | tee "$RUNNER_TEMP/hosting.log"; then
+            if grep -qiE "permission|403|denied" "$RUNNER_TEMP/hosting.log"; then
+              echo "::error::The deploy key isn't allowed to publish the website. Google Cloud Console → IAM → the github-deploy service account → add the role \"Firebase Hosting Admin\", then run this again (docs/DEPLOY-FIREBASE.md)."
+            fi
+            exit 1
+          fi
+          # firebase-tools exits 0 on some failures it only prints; make sure it really released.
+          grep -q "Deploy complete" "$RUNNER_TEMP/hosting.log" || { echo "::error::The website wasn't published (see the log above)."; exit 1; }
+      - name: Check the live site
+        run: |
+          B="https://$FIREBASE_PROJECT.web.app"
+          ok=1
+          check() { code=$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$B$1"); echo "$1 → $code"; case "$code" in 200\ $2*) ;; *) ok=0;; esac; }
+          check / text/html
+          check /hb application/pdf
+          check /i text/html
+          check /c text/html
+          curl -sI "$B/" | grep -qi '^content-security-policy:' || { echo "The security headers are missing"; ok=0; }
+          [ "$ok" = 1 ] || { echo "::error::The website was published but doesn't answer as expected at $B"; exit 1; }
+          echo "✓ The CMS is live at $B"
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"

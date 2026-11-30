@@ -348,6 +348,9 @@ or the **✍️ Consent forms** section of the file.
 
 ## Publishing and texts
 
+* **Website:** `.github/workflows/firebase-hosting.yml` publishes `site/` to Firebase
+  Hosting (https://worn-gundidj-cms.web.app) on every merge that changes it; `firebase.json → hosting`
+  matches `netlify.toml` (short links, security headers). See docs/DEPLOY-FIREBASE.md → *The website on Firebase Hosting*.
 * `.github/workflows/firebase-deploy.yml` tests the rules (both files) and the
   text service on every pull request, and **publishes `firestore.rules` when
   merged to main**. Run it by hand to also deploy the SMS text service. Set-up,

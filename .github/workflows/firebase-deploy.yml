@@ -101,11 +101,22 @@ jobs:
           SMS_COST_PER_PART: ${{ vars.SMS_COST_PER_PART }}
           SMS_WEBHOOK_URL: ${{ vars.SMS_WEBHOOK_URL }}
         run: |
+          # The CMS's own address, for the links in texts. Not set? Use the Firebase Hosting address
+          # (published by .github/workflows/firebase-hosting.yml), once it is live.
+          if [ -z "$APP_URL$HANDBOOK_URL" ]; then
+            SITE="https://$FIREBASE_PROJECT.web.app"
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' "$SITE/hb")" = "200" ]; then
+              APP_URL="$SITE"; HANDBOOK_URL="$SITE/hb"
+              echo "Links in texts will use the Firebase Hosting address: $SITE"
+            else
+              echo "::error::The CMS address for links in texts isn't known yet. Publish the website first (Actions → \"Firebase: publish the website\" → Run workflow), or set the repository variables APP_URL and HANDBOOK_URL (docs/DEPLOY-FIREBASE.md, step 4)."
+              exit 1
+            fi
+          fi
+          [ -n "$APP_URL" ] || APP_URL="${HANDBOOK_URL%/hb}"
+          [ -n "$HANDBOOK_URL" ] || HANDBOOK_URL="${APP_URL%/}/hb"
           # SMS_FROM is only needed when the provider login is set here; a Twilio account linked in the CMS
           # (Settings → Link Twilio) brings its own number.
-          for v in HANDBOOK_URL APP_URL; do
-            if [ -z "${!v}" ]; then echo "::error::Repository variable $v isn't set. See docs/DEPLOY-FIREBASE.md (step 4)."; exit 1; fi
-          done
           {
             echo "HANDBOOK_URL=$HANDBOOK_URL"
             echo "APP_URL=$APP_URL"
