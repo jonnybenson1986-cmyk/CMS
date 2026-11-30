@@ -1,7 +1,7 @@
 {
   "name": "wg-cms-sms",
   "description": "Worn Gundidj CMS — sends the SEWB Participant Handbook text from the server",
-  "engines": { "node": "20" },
+  "engines": { "node": "22" },
   "main": "index.js",
   "scripts": { "test": "node --test" },
   "dependencies": {
