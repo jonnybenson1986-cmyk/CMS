@@ -152,6 +152,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.deploy_sms_function
         run: |
           (cd functions-sms && npm install --omit=dev --no-audit --no-fund)
+          # firebase-tools reads EVERY functions codebase in firebase.json, even with --only functions:sms.
+          # On this runner only (not committed), list just the text service, so the other codebase
+          # (functions/, role management — never deployed, see docs/SECURITY-DEPLOY.md) is never read or touched.
+          node -e "const fs=require('fs'), f=JSON.parse(fs.readFileSync('firebase.json','utf8')); f.functions=[].concat(f.functions||[]).filter(c=>c.codebase==='sms'); if(f.functions.length!==1) throw new Error('No sms codebase in firebase.json'); fs.writeFileSync('firebase.json', JSON.stringify(f,null,2));"
+          echo "Deploying only: $(node -e "console.log(require('./firebase.json').functions.map(c=>c.codebase+' ('+c.source+', '+c.runtime+')').join(', '))")"
           npx --yes firebase-tools@13 deploy --only functions:sms --project "$FIREBASE_PROJECT" --non-interactive --force
       - name: Remove the deploy key
         if: always()
