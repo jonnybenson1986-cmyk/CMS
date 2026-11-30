@@ -101,7 +101,9 @@ jobs:
           SMS_COST_PER_PART: ${{ vars.SMS_COST_PER_PART }}
           SMS_WEBHOOK_URL: ${{ vars.SMS_WEBHOOK_URL }}
         run: |
-          for v in HANDBOOK_URL APP_URL SMS_FROM; do
+          # SMS_FROM is only needed when the provider login is set here; a Twilio account linked in the CMS
+          # (Settings → Link Twilio) brings its own number.
+          for v in HANDBOOK_URL APP_URL; do
             if [ -z "${!v}" ]; then echo "::error::Repository variable $v isn't set. See docs/DEPLOY-FIREBASE.md (step 4)."; exit 1; fi
           done
           {
@@ -124,7 +126,16 @@ jobs:
             printf '%s' "$SMS_USERNAME" | npx --yes firebase-tools@13 functions:secrets:set SMS_USERNAME --data-file=- --project "$FIREBASE_PROJECT" --non-interactive --force
             printf '%s' "$SMS_API_KEY"  | npx --yes firebase-tools@13 functions:secrets:set SMS_API_KEY  --data-file=- --project "$FIREBASE_PROJECT" --non-interactive --force
           else
-            echo "SMS_USERNAME / SMS_API_KEY not in GitHub secrets - using the ones already set in Firebase."
+            # Not in GitHub: use the ones already in Firebase — or, if there are none, store a placeholder so the
+            # text service can still be deployed. Twilio is then linked from the CMS (Settings → Link Twilio).
+            for n in SMS_USERNAME SMS_API_KEY; do
+              if npx --yes firebase-tools@13 functions:secrets:access "$n" --project "$FIREBASE_PROJECT" --non-interactive >/dev/null 2>&1; then
+                echo "$n: using the one already set in Firebase."
+              else
+                printf '%s' 'not-set' | npx --yes firebase-tools@13 functions:secrets:set "$n" --data-file=- --project "$FIREBASE_PROJECT" --non-interactive --force
+                echo "$n: not set anywhere - stored a placeholder. Link Twilio in the CMS: Settings -> Link Twilio."
+              fi
+            done
           fi
       - name: Deploy the SMS text service (functions:sms only)
         if: github.event_name == 'workflow_dispatch' && inputs.deploy_sms_function

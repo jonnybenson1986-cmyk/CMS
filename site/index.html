@@ -931,6 +931,8 @@ const FSYNC = (() => {
     // 💬 Two-way texts: replies from clients (written by the receiveSms function) and numbers that replied STOP.
     _listeners.push(col('smsInbox').onSnapshot(snap=>{ smsInbox=snap.docs.map(d=>Object.assign({id:d.id},d.data())); DB.save('smsInbox',smsInbox); try{ _textsRefresh(); }catch(_){} }, e=>console.warn('smsInbox listener:', e.message)));
     _listeners.push(col('smsOptOut').onSnapshot(snap=>{ smsOptOut=snap.docs.map(d=>Object.assign({id:d.id},d.data())); DB.save('smsOptOut',smsOptOut); try{ _textsRefresh(); }catch(_){} }, e=>console.warn('smsOptOut listener:', e.message)));
+    // 🔗 Twilio linked from Settings: the status only (the login itself is kept where no browser can read it).
+    _listeners.push(col('smsLink').doc('status').onSnapshot(doc=>{ twilioLink = doc.exists ? doc.data() : null; DB.save('twilioLink', twilioLink); try{ _twilioRefresh(); }catch(_){} }, e=>console.warn('smsLink listener:', e.message)));
     // The worker list and the names a System Manager removed (Settings → Remove a worker's name), kept up to date on every device.
     _listeners.push(col('workersList').onSnapshot(snap=>{ if(snap.metadata && snap.metadata.hasPendingWrites) return; _workersFromCloud(snap.docs); }, e=>console.warn('workersList listener:', e.message)));
     // Outlook set-up: appConfig/outlook, mirrored to staff/outlookSetup (readable under the rules
@@ -1283,6 +1285,15 @@ const FSYNC = (() => {
     return ref.id;
   }
   // A reply: mark it seen, dismiss it, or put an unmatched one on a client's file (the rules allow only these).
+  // Settings → Link Twilio: hand the login to the text service once. The rules let this be created but
+  // never read back; the linkTwilio function checks it with Twilio, keeps it privately and deletes the request.
+  async function requestTwilioLink(r) {
+    if(!db) throw new Error('Not connected to the cloud');
+    const u = firebase.auth().currentUser; if(!u) throw new Error('Not signed in');
+    const doc = { action: r.action, requestedBy: u.uid, requestedByName: String((typeof currentUser!=='undefined'&&currentUser&&currentUser.name)||'').slice(0,120), requestedAt: new Date().toISOString() };
+    if (r.accountSid) doc.accountSid = String(r.accountSid); if (r.authToken) doc.authToken = String(r.authToken); if (r.from) doc.from = String(r.from);
+    await col('smsLinkRequests').add(doc);
+  }
   async function updateSmsInbox(id, patch) { if(!db) throw new Error('Not connected to the cloud'); await col('smsInbox').doc(id).update(patch); }
   // 📲 Intake by link. Expiry is a Firestore Timestamp — the rules compare it with the server clock.
   const _ts = d => (firebase.firestore && firebase.firestore.Timestamp) ? firebase.firestore.Timestamp.fromDate(d) : d.toISOString();
@@ -1330,7 +1341,7 @@ const FSYNC = (() => {
 
   return { init, isReady, pushAll, pushClients, pushNotes, pushReferrals, pushWorkers, pushTasks, pushAudit, pushBrokerage, deleteDoc, getCfg, saveCfg, showSetupModal, clearConfig,
     storageReady, uploadFile, deleteStorageFile, getStorageURL, pushPolicies,
-    pushFpho, pushWalkins, pushCalEvents, pushResources, resyncAll, pushStaff, fetchStaff, staffSyncStatus, queueSms, updateSmsInbox, pushRemovedWorkers, setSmsConfig, setAppConfig, submitIdea, updateIdea,
+    pushFpho, pushWalkins, pushCalEvents, pushResources, resyncAll, pushStaff, fetchStaff, staffSyncStatus, queueSms, updateSmsInbox, requestTwilioLink, pushRemovedWorkers, setSmsConfig, setAppConfig, submitIdea, updateIdea,
     createIntakeForm, updateIntakeForm, cancelIntakeForm, createConsentForm, updateConsentForm, cancelConsentForm, saveCoi, updateCoi };
 })();
 
@@ -1369,7 +1380,7 @@ function saveWorkersList() { DB.save('workersList', workersList); FSYNC.pushWork
 let referrals = DB.load('referrals', []);
 // Shown under Sign Out so anyone can check which build they are running.
 // Bump together with CACHE_NAME in service-worker.js on every release.
-const APP_VERSION = 'v128';
+const APP_VERSION = 'v129';
 function saveReferrals() { DB.save('referrals', referrals); FSYNC.pushReferrals(); }
 let timeLogs = DB.load('timelogs', []);
 let fphoApplications = DB.load('fphoApplications', []);
@@ -1378,6 +1389,7 @@ let resources = DB.load('resources', []);
 let smsOutbox = DB.load('smsOutbox', []);     // automatic text requests + results (Cloud Function)
 let smsInbox = DB.load('smsInbox', []) || [];    // 💬 replies from clients (receiveSms Cloud Function)
 let smsOptOut = DB.load('smsOptOut', []) || [];  // numbers that replied STOP
+let twilioLink = DB.load('twilioLink', null);    // 🔗 Settings → Link Twilio: status written by the text service (nothing secret)
 let smsConfig = DB.load('smsConfig', {});
 let outlookOrgConfig = DB.load('outlookOrgConfig', {}) || {};   // { clientId, tenant } — set once by the System Manager, shared
 const _outlookCfgSeen = {};                                       // which cloud copies of the Outlook set-up this device has read
@@ -4324,6 +4336,74 @@ async function setSmsAuto(on) {
     audit(on ? 'Automatic texts turned on' : 'Automatic texts turned off', 'SEWB Participant Handbook');
     smsConfig = Object.assign({}, smsConfig || {}, { autoHandbook: !!on, updatedBy: currentUser?.name || '', updatedAt: new Date().toISOString() }); showToast(on ? 'Automatic texts on' : 'Automatic texts off'); showPage('settings');
   } catch (e) { showToast('⚠️ Could not change the setting: ' + (e.message || e)); }
+}
+// ===== 🔗 LINK TWILIO (Settings, System Manager) =====
+// Enter the Twilio Account SID and Auth Token once. They go straight to the text service (linkTwilio),
+// which checks them with Twilio, picks the account's SMS number, points the number's incoming texts at
+// the CMS, and keeps the login where no browser can read it — not even this one. The card only ever
+// shows the masked account and the number. Linking again replaces it; Unlink removes it.
+const TWILIO_SID_RE = /^AC[0-9a-fA-F]{32}$/, TWILIO_TOKEN_RE = /^[0-9a-fA-F]{32}$/;
+let _twLinkWait = null;          // { at, timer } while waiting for the text service to answer
+function twilioLinkCardHTML() {
+  const t = twilioLink || {}, linked = !!t.linked, waiting = !!_twLinkWait;
+  const err = !waiting && t.lastError ? t.lastError : '';      // the text service clears it once a link works
+  const form = (label) => `
+      <div class="grid-2" style="margin-top:10px">
+        <div class="form-group" style="margin:0"><label for="tw-sid">Account SID</label><input id="tw-sid" placeholder="AC…" autocomplete="off" spellcheck="false" style="font-family:monospace"></div>
+        <div class="form-group" style="margin:0"><label for="tw-token">Auth Token</label><input id="tw-token" type="password" placeholder="32 letters and numbers" autocomplete="new-password" spellcheck="false" style="font-family:monospace"></div>
+      </div>
+      <div class="form-group" style="margin:10px 0 0"><label for="tw-from">Number to text from <span style="font-weight:400;text-transform:none">(optional — only if the account has more than one)</span></label><input id="tw-from" placeholder="+61 4…" autocomplete="off" style="max-width:240px"></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px"><button class="btn btn-primary" id="tw-link" ${waiting ? 'disabled' : ''} onclick="twilioLinkSubmit()">${label}</button>
+        <span style="font-size:11px;color:var(--muted)">Both are on the Twilio Console home page, under <strong>Account info</strong>.</span></div>`;
+  let body;
+  if (waiting) body = `<div class="alert alert-info" id="tw-waiting" style="font-size:13px;margin:0">⏳ Checking with Twilio…</div>`;
+  else if (t.state === 'choose-number' && (t.numbers || []).length) body = `<div id="tw-choose"><p style="font-size:13px;margin:0 0 8px">This Twilio account has more than one number. Which one should the CMS text from (and receive replies on)?</p>
+      <select id="tw-number">${t.numbers.map(n => `<option value="${sanitize(n.number)}">${sanitize(n.number)}${n.name ? ' — ' + sanitize(n.name) : ''}</option>`).join('')}</select>
+      <button class="btn btn-primary btn-sm" id="tw-use" style="margin-left:6px" onclick="twilioChooseNumber()">Use this number</button></div>`;
+  else if (linked) body = `<div id="tw-linked" style="font-size:13px;line-height:1.7">
+      <div>✅ <strong>Linked</strong> — Twilio account <code>${sanitize(t.account || '')}</code>${t.accountName ? ' (' + sanitize(t.accountName) + ')' : ''}</div>
+      <div>📱 Texts go from <strong>${sanitize(t.from || '')}</strong></div>
+      <div>${t.webhookSet ? '↩️ Replies come back to the CMS (set up on the number automatically)' : `⚠️ Replies aren’t set up yet: ${sanitize(t.webhookError || 'unknown')}. Set the number’s “A message comes in” webhook in Twilio (docs/SMS-SETUP.md).`}</div>
+      ${t.trial ? '<div style="color:#b45309">⚠️ This is a Twilio <strong>trial</strong> account: it can only text numbers you have verified in Twilio. Upgrade it before texting clients.</div>' : ''}
+      <div style="font-size:11px;color:var(--muted)">Linked by ${sanitize(t.by || '—')} · ${sanitize(fmtdt(t.at))}</div>
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px">Change the Twilio login or number</summary>${form('🔗 Link again')}</details>
+      <button class="btn btn-sm btn-outline" id="tw-unlink" style="margin-top:8px" onclick="twilioUnlink()">Unlink Twilio</button></div>`;
+  else body = `<p style="font-size:13px;margin:0" id="tw-notlinked">Not linked. Enter your Twilio <strong>Account SID</strong> and <strong>Auth Token</strong>. The CMS checks them with Twilio, finds your SMS number and sets it up so clients’ replies come back to the CMS.</p>${form('🔗 Link Twilio')}`;
+  return `<div class="card" id="tw-card" style="border-left:4px solid ${linked ? '#16a34a' : '#f22f46'}">
+    <div class="card-header"><div class="card-title">🔗 Link Twilio (texts with clients)</div></div>
+    ${err ? `<div class="alert alert-warning" id="tw-error" style="font-size:13px">${sanitize(err)}</div>` : ''}
+    ${body}
+    <p style="font-size:11px;color:var(--muted);margin:10px 0 0">The Auth Token goes once to the text service and is kept where no one can read it back — not even a System Manager. To change it, link again. Never paste it into email or chat. The text service must be deployed first (docs/SMS-SETUP.md).</p>
+  </div>`;
+}
+function _twilioRefresh() {
+  // The text service has answered once the status changes (compared as a whole, so the two clocks don't matter).
+  if (_twLinkWait && JSON.stringify(twilioLink || null) !== _twLinkWait.before) { clearTimeout(_twLinkWait.timer); _twLinkWait = null; }
+  const el = document.getElementById('tw-card'); if (el) el.outerHTML = twilioLinkCardHTML();
+}
+async function _twilioSend(r, what) {
+  if (currentUser?.role !== 'sysmanager') { showToast('Only the System Manager can link Twilio'); return; }
+  if (!FSYNC.isReady()) { showToast('Connect to the cloud first'); return; }
+  const before = JSON.stringify(twilioLink || null);
+  try {
+    await FSYNC.requestTwilioLink(r);
+    audit(what, r.action === 'unlink' ? '' : 'Account ' + String(r.accountSid || '').slice(0, 4) + '…' + String(r.accountSid || '').slice(-4));
+    _twLinkWait = { before, timer: setTimeout(() => { if (!_twLinkWait) return; _twLinkWait = null; twilioLink = Object.assign({}, twilioLink || {}, { lastError: 'The text service didn’t answer. It may not be deployed yet — see docs/SMS-SETUP.md (deploy with “Also deploy the SMS text service” ticked), then try again.', lastErrorAt: new Date().toISOString() }); _twilioRefresh(); }, 60000) };
+  } catch (e) { showToast('⚠️ Could not send it: ' + (e.message || e)); }
+  _twilioRefresh();
+}
+function twilioLinkSubmit() {
+  const v = id => (document.getElementById(id)?.value || '').trim();
+  const sid = v('tw-sid'), token = v('tw-token'), from = v('tw-from');
+  if (!TWILIO_SID_RE.test(sid)) { alert('That isn’t a Twilio Account SID. It starts with AC and is 34 characters long (Twilio Console → Account info).'); return; }
+  if (!TWILIO_TOKEN_RE.test(token)) { alert('That isn’t a Twilio Auth Token. It is 32 letters and numbers (Twilio Console → Account info → Auth Token).'); return; }
+  ['tw-sid', 'tw-token', 'tw-from'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });   // nothing stays on the screen
+  _twilioSend({ action: 'link', accountSid: sid, authToken: token, from }, 'Twilio link requested');
+}
+function twilioChooseNumber() { const n = document.getElementById('tw-number')?.value; if (n) _twilioSend({ action: 'number', from: n }, 'Twilio number chosen'); }
+function twilioUnlink() {
+  if (!confirm('Unlink Twilio?\n\nTexts and replies stop going through this Twilio account. Messages already sent and received stay on the files.')) return;
+  _twilioSend({ action: 'unlink' }, 'Twilio unlink requested');
 }
 async function setSmsTwoWay(on) {
   if (currentUser?.role !== 'sysmanager') { showToast('Only the System Manager can change this'); showPage('settings'); return; }
@@ -12406,6 +12486,7 @@ function renderSettings() {
     <button class="btn btn-primary" onclick="saveSettings()">Save Settings</button>
   </div>
 
+  ${currentUser?.role==='sysmanager' ? twilioLinkCardHTML() : ''}
   ${currentUser?.role==='sysmanager' ? smsSettingsCardHTML() : ''}
   ${currentUser?.role==='sysmanager' ? removeWorkerCardHTML() : ''}
 

@@ -365,6 +365,10 @@ or the **✍️ Consent forms** section of the file.
   Replying STOP switches texts to that number off until START. Off until the
   System Manager ticks it in Settings → Automatic texts. Set-up (Twilio number,
   webhook address, privacy): **docs/SMS-SETUP.md → Two-way texts**.
+* **🔗 Link Twilio** (Settings, System Manager) — enter the Twilio Account SID and
+  Auth Token once. The text service checks them, picks the SMS number, sets the
+  number's reply address to the CMS, and keeps the login in `smsPrivate` (no
+  browser can read it). The CMS shows only the masked account and the number.
 
 ## 💡 Ideas button
 

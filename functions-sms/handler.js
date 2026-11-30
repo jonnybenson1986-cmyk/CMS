@@ -87,11 +87,14 @@ function signatureUrls(req, configured) {
 async function handleInbound(req, res, env) {
   const send = (code, body, type) => { res.status(code); if (type) res.set('Content-Type', type); return res.send(body); };
   if (req.method !== 'POST') return send(405, 'Method not allowed');
-  if (env.provider !== 'twilio') return send(404, 'Replies are only received with SMS_PROVIDER=twilio');
-  const params = req.body && typeof req.body === 'object' ? req.body : {};
-  if (!lib.validTwilioSignature(env.authToken, signatureUrls(req, env.webhookUrl), params, req.get && req.get('x-twilio-signature'))) return send(403, 'Bad signature');
   const teamId = String((req.query && req.query.team) || 'worngundidj');
   if (!/^[a-z0-9]{2,24}$/.test(teamId)) return send(400, 'Bad team');
+  // A team that linked Twilio in the CMS (Settings → Link Twilio) uses its own login and webhook address.
+  const tw = env.teamCreds ? await env.teamCreds(teamId) : null;
+  const provider = tw ? 'twilio' : env.provider, authToken = tw ? tw.authToken : env.authToken, webhookUrl = (tw && tw.webhookUrl) || env.webhookUrl;
+  if (provider !== 'twilio') return send(404, 'Replies are only received with Twilio');
+  const params = req.body && typeof req.body === 'object' ? req.body : {};
+  if (!lib.validTwilioSignature(authToken, signatureUrls(req, webhookUrl), params, req.get && req.get('x-twilio-signature'))) return send(403, 'Bad signature');
   const team = env.db.collection('teams').doc(teamId);
 
   const got = await lib.processInbound(params, {
@@ -119,4 +122,61 @@ async function handleInbound(req, res, env) {
   });
   return send(200, TWIML_EMPTY, 'text/xml');       // an empty reply: Twilio sends nothing back to the client
 }
-module.exports = { handleOutbox, handleInbound, signatureUrls, TWIML_EMPTY };
+// ---- Linking Twilio from the CMS: teams/{team}/smsLinkRequests (create-only for browsers) ----------
+// The request carries the Account SID and Auth Token once; it is deleted as soon as it has been read.
+// The login is kept in teams/{team}/smsPrivate/twilio, which no browser can read or write (rules). The
+// CMS shows teams/{team}/smsLink/status, which holds nothing secret. Only a System Manager (staff
+// directory) can link or unlink.
+// env: { db, auth, fetch, webhookUrl }
+async function twilioCredsFor(db, teamId) {
+  const d = await db.collection('teams').doc(teamId).collection('smsPrivate').doc('twilio').get();
+  const t = d.exists ? d.data() : null;
+  return t && t.accountSid && t.authToken && t.from ? t : null;
+}
+async function handleLinkRequest(snap, teamId, env) {
+  if (!snap) return null;
+  const req = snap.data() || {}, db = env.db, team = db.collection('teams').doc(teamId);
+  const statusRef = team.collection('smsLink').doc('status'), privRef = team.collection('smsPrivate').doc('twilio'), pendRef = team.collection('smsPrivate').doc('twilioPending');
+  const now = new Date().toISOString(), by = String(req.requestedByName || '').slice(0, 120);
+  const audit = (action, detail) => team.collection('auditlog').add({ ts: now, worker: by || 'system', role: '', page: 'cloud-function', server: true, action, detail, clientId: '' });
+  try {
+    let email = ''; try { email = String((await env.auth.getUser(String(req.requestedBy || ''))).email || '').toLowerCase(); } catch (_) {}
+    const staff = await team.collection('staff').doc('list').get();
+    const me = ((staff.exists && staff.get('list')) || []).find(s => String(s.email || '').trim().toLowerCase() === email);
+    if (!email || !me || me.role !== 'sysmanager') {
+      await statusRef.set({ lastError: 'Only the System Manager can link Twilio.', lastErrorAt: now }, { merge: true });
+      return { state: 'error' };
+    }
+    if (req.action === 'unlink') {
+      await privRef.delete(); await pendRef.delete();
+      await statusRef.set({ linked: false, state: 'unlinked', by, at: now, account: '', from: '', numbers: [], lastError: '' });
+      await audit('Twilio unlinked', 'Texts no longer go through the linked Twilio account');
+      return { state: 'unlinked' };
+    }
+    let creds = { accountSid: req.accountSid, authToken: req.authToken, from: req.from };
+    if (req.action === 'number') {
+      const p = await pendRef.get();
+      if (!p.exists) { await statusRef.set({ lastError: 'Link Twilio again (the details entered before have expired).', lastErrorAt: now }, { merge: true }); return { state: 'error' }; }
+      creds = { accountSid: p.get('accountSid'), authToken: p.get('authToken'), from: req.from };
+    }
+    const r = await lib.linkTwilio(creds, { fetch: env.fetch, webhookUrl: env.webhookUrl, teamId });
+    if (r.state === 'choose-number') {
+      await pendRef.set({ accountSid: String(creds.accountSid).trim(), authToken: String(creds.authToken).trim(), at: now });
+      await statusRef.set({ state: 'choose-number', numbers: r.numbers, by, at: now, lastError: '' }, { merge: true });
+      return r;
+    }
+    if (r.state === 'error') {
+      await statusRef.set({ lastError: r.error, lastErrorAt: now }, { merge: true });
+      await audit('Twilio link failed', r.error.slice(0, 200));
+      return r;
+    }
+    await privRef.set(Object.assign({}, r.private, { linkedBy: by }));
+    await pendRef.delete();
+    await statusRef.set(Object.assign({}, r.status, { by, lastError: '' }));
+    await audit('Twilio linked', `Account ${r.status.account}, number ${r.status.from}${r.status.webhookSet ? ', replies come to the CMS' : ' — replies not set up: ' + r.status.webhookError}`);
+    return r;
+  } finally {
+    try { await snap.ref.delete(); } catch (e) { console.warn('could not delete the link request', e.message); }   // the token never stays in the request
+  }
+}
+module.exports = { handleOutbox, handleInbound, handleLinkRequest, twilioCredsFor, signatureUrls, TWIML_EMPTY };
