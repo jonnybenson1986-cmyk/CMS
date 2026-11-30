@@ -177,6 +177,15 @@ async function handleLinkRequest(snap, teamId, env) {
     return r;
   } finally {
     try { await snap.ref.delete(); } catch (e) { console.warn('could not delete the link request', e.message); }   // the token never stays in the request
+    // Requests made while this function wasn't running are never delivered to it (a trigger only fires for
+    // documents created after it was deployed), so they would keep their token for ever. Remove any that are
+    // older than a few minutes whenever a request does arrive.
+    try {
+      const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+      const old = (await team.collection('smsLinkRequests').get()).docs.filter(d => d.id !== snap.id && String(d.get('requestedAt') || '') < cutoff);
+      for (const d of old) await d.ref.delete();
+      if (old.length) await audit('Old Twilio link requests removed', `${old.length} request${old.length === 1 ? '' : 's'} made before the text service was running`);
+    } catch (e) { console.warn('could not tidy old link requests', e.message); }
   }
 }
 module.exports = { handleOutbox, handleInbound, handleLinkRequest, twilioCredsFor, signatureUrls, TWIML_EMPTY };
