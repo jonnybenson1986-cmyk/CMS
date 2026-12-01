@@ -1380,7 +1380,7 @@ function saveWorkersList() { DB.save('workersList', workersList); FSYNC.pushWork
 let referrals = DB.load('referrals', []);
 // Shown under Sign Out so anyone can check which build they are running.
 // Bump together with CACHE_NAME in service-worker.js on every release.
-const APP_VERSION = 'v129';
+const APP_VERSION = 'v130';
 function saveReferrals() { DB.save('referrals', referrals); FSYNC.pushReferrals(); }
 let timeLogs = DB.load('timelogs', []);
 let fphoApplications = DB.load('fphoApplications', []);
@@ -19552,10 +19552,20 @@ function corePlusMinutes(text) {
   const m = s.match(/(\d+)\s*(?:m|min|mins|minute|minutes)\b/); if (m) { total += parseInt(m[1], 10); hit = true; }
   return hit ? Math.round(total) : null;
 }
-// Date (+time) → local {date:'YYYY-MM-DD', time:'HH:MM'}. Day-first, as
-// CorePlus exports in Australia. Excel serial numbers come from .xlsx cells.
+// Date (+time) → local {date:'YYYY-MM-DD', time:'HH:MM'}. Day-first, as CorePlus
+// exports in Australia — unless the file is month-first (order 'mdy', worked out
+// for the whole file by corePlusDateOrder). Excel serial numbers come from .xlsx cells.
 // Never uses toISOString (see README: that shifts AU dates back a day).
-function corePlusDate(v) {
+// Which way round a file's "a/b/yyyy" dates are: a number over 12 can only be a day.
+//   'dmy' — day first (any first number over 12, or nothing either way: the Australian default)
+//   'mdy' — month first (any second number over 12, and no first number over 12)
+//   'mixed' — both: the file can't be read safely
+function corePlusDateOrder(values) {
+  let first = 0, second = 0;
+  (values || []).forEach(v => { if (typeof v !== 'string') return; const m = v.trim().match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-]\d{2,4}/); if (!m) return; if (+m[1] > 12) first++; if (+m[2] > 12) second++; });
+  return first && second ? 'mixed' : second ? 'mdy' : 'dmy';
+}
+function corePlusDate(v, order) {
   const pad = n => String(n).padStart(2, '0');
   const ok = (y, mo, d, hh=0, mi=0) => {
     const dt = new Date(y, mo - 1, d);
@@ -19572,7 +19582,7 @@ function corePlusDate(v) {
     let hh = Number(t[1]); const ap = (t[3] || '').toLowerCase(); if (ap === 'pm' && hh < 12) hh += 12; if (ap === 'am' && hh === 12) hh = 0; return [hh, Number(t[2])]; })();
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return ok(+m[1], +m[2], +m[3], ...tm);
   m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
-  if (m) { const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]); return ok(y, +m[2], +m[1], ...tm); }
+  if (m) { const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]); return order === 'mdy' ? ok(y, +m[1], +m[2], ...tm) : ok(y, +m[2], +m[1], ...tm); }
   m = s.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})/);
   if (m) { const mo = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].slice(0,3).toLowerCase()) + 1; if (mo) return ok(+m[3], mo, +m[1], ...tm); }
   return null;
@@ -19645,11 +19655,14 @@ function buildCorePlusPlan(table, manual) {
   const R = name => { let x = recon.get(name); if (!x) { x = { name, exportN: 0, exportMin: 0, inCmsN: 0, inCmsMin: 0, files: new Set(), readyN: 0, readyMin: 0, removedN: 0, notLogged: {} }; recon.set(name, x); } return x; };
   const seen = new Set(), ready = [], skipped = [], unmatched = new Map(), ambiguous = new Map(), conversions = new Map();
   const skip = (r, reason) => skipped.push({ line: r.line, name: r.name, date: r.date || String(r.dateRaw || ''), reason });
+  const detected = corePlusDateOrder(table.rows.map(r => r.dateRaw));
+  const order = table.dateOrder && table.dateOrder !== 'auto' ? table.dateOrder : detected;
   table.rows.forEach(r0 => {
     const r = Object.assign({}, r0);
     if (!r.name) return skip(r, 'No client name');
     if (table.hasStatus && !CP_ATTENDED.test(r.status)) return skip(r, `Status "${r.status || 'blank'}" — only attended appointments are logged`);
-    const d = corePlusDate(r.dateRaw); if (!d) return skip(r, 'Date could not be read');
+    if (order === 'mixed') return skip(r, 'The file mixes day/month and month/day dates — choose which way round they are above, or fix the export');
+    const d = corePlusDate(r.dateRaw, order); if (!d) return skip(r, 'Date could not be read');
     r.date = d.date; r.time = d.time;
     if (r.date > today()) return skip(r, 'Appointment is in the future');
     const fromText = corePlusMinutes(r.lengthRaw);
@@ -19680,17 +19693,29 @@ function buildCorePlusPlan(table, manual) {
   const byClient = new Map();
   ready.forEach(r => { const g = byClient.get(r.client.id) || { client: r.client, how: new Set(), rows: [], minutes: 0, programs: {} };
     g.how.add(r.how); g.rows.push(r); g.minutes += r.minutes; g.programs[r.program] = (g.programs[r.program] || 0) + 1; byClient.set(r.client.id, g); });
-  return { total: table.rows.length, ready, groups: [...byClient.values()], skipped, unmatched: [...unmatched.values()], ambiguous: [...ambiguous.values()],
+  const dateOrder = { used: order, detected };
+  return { dateOrder, total: table.rows.length, ready, groups: [...byClient.values()], skipped, unmatched: [...unmatched.values()], ambiguous: [...ambiguous.values()],
            recon: [...recon.values()].sort((a, b) => a.name.localeCompare(b.name)),
            conversions: [...conversions.entries()].sort((a, b) => a[1] - b[1]), minutes: ready.reduce((a, r) => a + r.minutes, 0) };
 }
 function applyCorePlusPlan(plan, opts = {}) {
   const stamp = now(), by = currentUser?.name || '';
+  let noteCount = 0;
   plan.ready.forEach(r => {
-    timeLogs.push({ id: uid(), clientId: r.client.id, date: r.date, minutes: r.minutes,
-      activity: /intake/i.test(r.type) ? 'Intake' : /propert|home/i.test(r.location) ? 'Home Visit' : 'Client Session',
+    const activity = /intake/i.test(r.type) ? 'Intake' : /propert|home/i.test(r.location) ? 'Home Visit' : 'Client Session';
+    const t = { id: uid(), clientId: r.client.id, date: r.date, minutes: r.minutes, activity,
       type: '', program: r.program, worker: r.worker, notes: r.notes,
-      source: 'CorePlus', importKey: r.key, importedAt: stamp, importedBy: by });
+      source: 'CorePlus', importKey: r.key, importedAt: stamp, importedBy: by };
+    // Optional: the appointment's notes as a case note on its date, linked to the time entry (fromNoteId)
+    // so episodes of care count the contact once — the same as a session logged in the CMS.
+    if (opts.caseNotes && String(r.notes || '').trim()) {
+      const n = { id: uid(), clientId: r.client.id, type: r.program || 'general', contactType: activity === 'Home Visit' ? 'Home visit' : 'Face-to-face',
+        location: r.location || '', created: `${r.date}T${r.time || '00:00'}`, worker: r.worker || '', duration: r.minutes,
+        text: `${String(r.notes).trim()}\n\n(From CorePlus: ${[r.type, r.location, r.minutes + ' min'].filter(Boolean).join(' · ')})`,
+        source: 'CorePlus', importKey: r.key, importedAt: stamp, importedBy: by };
+      notes.push(n); t.fromNoteId = n.id; noteCount++;
+    }
+    timeLogs.push(t);
   });
   plan.groups.forEach(g => {
     const c = g.client, lc = g.rows.map(r => r.name.toLowerCase());
@@ -19703,9 +19728,9 @@ function applyCorePlusPlan(plan, opts = {}) {
     }
     audit('Time imported from CorePlus', `${c.fullName} — ${g.rows.length} appointment${g.rows.length !== 1 ? 's' : ''}, ${g.minutes} min`, c.id);
   });
-  audit('CorePlus import', `${plan.ready.length} appointments (${plan.minutes} min) logged for ${plan.groups.length} client files; ${plan.skipped.length} skipped, ${plan.unmatched.length} names not matched`);
+  audit('CorePlus import', `${plan.ready.length} appointments (${plan.minutes} min) logged for ${plan.groups.length} client files${noteCount ? `, ${noteCount} case notes added` : ''}; ${plan.skipped.length} skipped, ${plan.unmatched.length} names not matched; dates read as ${(plan.dateOrder || {}).used || 'dmy'}`);
   saveAll();
-  return { logged: plan.ready.length, files: plan.groups.length, minutes: plan.minutes };
+  return { logged: plan.ready.length, files: plan.groups.length, minutes: plan.minutes, notes: noteCount };
 }
 
 // ---- screen (Reports page) ----
@@ -19721,6 +19746,7 @@ function corePlusCardHTML() {
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
         <input type="file" id="cp-file" accept=".csv,.xlsx,.txt" onchange="corePlusLoadFile(this)">
         <label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="cp-contacts"> Also fill a <strong>blank</strong> mobile / email on the client file (never overwrites)</label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12px" title="Each appointment with notes becomes a case note on its date, linked to its time entry, so the contact is counted once. Case notes older than 24 hours are locked, so check the preview first."><input type="checkbox" id="cp-casenotes"> Also add each appointment’s <strong>notes</strong> to the client’s case notes</label>
       </div>
       <details style="margin-bottom:10px"><summary style="font-size:12px;cursor:pointer">…or paste the export</summary>
         <textarea id="cp-paste" style="min-height:120px;font-family:monospace;font-size:12px;margin-top:6px" placeholder="Paste rows copied from Excel, with the heading row"></textarea>
@@ -19757,6 +19783,11 @@ function corePlusRenderPreview() {
   const nameAttr = s => sanitize(JSON.stringify(s)).replace(/'/g, '&#39;');
   out.innerHTML = `
     <div class="cp-summary" style="background:var(--bg);border-radius:8px;padding:12px;font-size:13px;margin:8px 0 12px">
+      ${(() => { const o = p.dateOrder || {}, ex = p.ready[0] || null, span = p.ready.length ? [p.ready.reduce((a, r) => r.date < a ? r.date : a, p.ready[0].date), p.ready.reduce((a, r) => r.date > a ? r.date : a, p.ready[0].date)] : null;
+        const lab = { dmy: 'day/month/year', mdy: 'month/day/year', mixed: 'a mix of both — can\'t be read safely' };
+        return `<div id="cp-dates" style="margin-bottom:8px;${o.used === 'mixed' ? 'color:#991b1b;font-weight:600' : ''}">📅 Dates read as <strong>${lab[o.used] || o.used}</strong>${(_cp.table.dateOrder || 'auto') === 'auto' ? ' (worked out from this file)' : ' (as you chose)'}${ex ? ` — e.g. “${sanitize(String(ex.dateRaw))}” = <strong>${fmt(ex.date)}</strong>` : ''}${span ? ` · appointments from ${fmt(span[0])} to ${fmt(span[1])}` : ''}.
+          <label style="margin-left:6px;font-weight:400">Change: <select id="cp-dateorder" onchange="_cp.table.dateOrder=this.value;corePlusRenderPreview()" style="font-size:12px;padding:2px 4px">
+            ${[['auto', 'Work it out'], ['dmy', 'Day/month/year'], ['mdy', 'Month/day/year']].map(([v, l]) => `<option value="${v}" ${(_cp.table.dateOrder || 'auto') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`; })()}
       <strong>${sanitize(_cp.fileName)}</strong>: ${p.total} rows ·
       <strong style="color:var(--success)">${p.ready.length} appointment${p.ready.length !== 1 ? 's' : ''} ready to log</strong> for ${p.groups.length} client file${p.groups.length !== 1 ? 's' : ''}
       (<strong>${p.minutes} minutes</strong> = ${_hm(p.minutes)}) · ${p.skipped.length} skipped · ${p.unmatched.length} name${p.unmatched.length !== 1 ? 's' : ''} not matched
@@ -19799,8 +19830,10 @@ function corePlusRenderPreview() {
 function corePlusApply() {
   const p = _cp.plan; if (!p || !p.ready.length) return;
   if (!confirm(`Log ${p.ready.length} appointments (${p.minutes} minutes) on ${p.groups.length} client files?`)) return;
-  const r = applyCorePlusPlan(p, { fillContacts: !!document.getElementById('cp-contacts')?.checked });
-  showToast(`✓ ${r.logged} appointments logged (${r.minutes} min)`);
+  const notesToo = !!document.getElementById('cp-casenotes')?.checked;
+  if (notesToo && !confirm(`Also add the appointment notes as case notes?\n\nThey are dated on each appointment, so — like any case note older than 24 hours — they are locked once saved and can't be deleted.`)) return;
+  const r = applyCorePlusPlan(p, { fillContacts: !!document.getElementById('cp-contacts')?.checked, caseNotes: notesToo });
+  showToast(`✓ ${r.logged} appointments logged (${r.minutes} min)${r.notes ? ` · ${r.notes} case notes added` : ''}`);
   corePlusRenderPreview();
   const el = document.getElementById('cp-result'); if (el) el.textContent = `✓ Logged ${r.logged} appointments (${r.minutes} min) on ${r.files} files`;
 }
