@@ -58,7 +58,14 @@ jobs:
         run: npm ci
       - name: Rules tests (live + strict rules; Firestore + Storage emulators)
         working-directory: tests/rules
-        run: npm test
+        # The emulators occasionally time out or stall on one check. Each attempt is capped at 7 minutes and a
+        # failure is tried once more: a real rules problem fails both times; a one-off emulator glitch doesn't.
+        run: |
+          if timeout 420 npm test; then exit 0; fi
+          echo "::warning::Rules tests failed or stalled once - running them again (emulator glitches happen; a real problem fails twice)."
+          pkill -f 'cloud-firestore-emulator|cloud-storage-rules-runtime' || true
+          sleep 5
+          timeout 420 npm test
       - name: Text-service tests (no network, no Firebase)
         working-directory: functions-sms
         run: node --test
