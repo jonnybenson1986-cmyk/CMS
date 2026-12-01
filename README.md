@@ -452,15 +452,16 @@ local midnight falls on the previous UTC day. That shifted the whole calendar by
 a day and booked appointments on the wrong date. `toISOString()` is correct only
 for genuine timestamps (audit entries, `created`).
 
-**Episodes of care.** Only activity *explicitly* recorded against a program
-counts toward the funding target: a case note whose Session Type is that
-program, or time logged against it. Notes left as `GENERAL` (or blank) and
-time left as "Not program-specific" count **once, toward SEWB** — the umbrella
-program — never toward AOD or Justice as well (that would count one contact up
-to three times), and not for NDIS- or Home Ownership-only clients. General time
-on a day that already has a counted contact for the client is the same contact.
-First Peoples Home Ownership is excluded. These figures are used for funding
-acquittal — never infer AOD, Justice etc. from activity type or contact mode.
+**Episodes of care.** Since v132 **every contact in every program counts toward
+SEWB** — SEWB, Family Violence, Men's Group, AOD, Justice, Cultural,
+Disability/NDIS, Work Foundations, First Peoples Home Ownership and GENERAL — for
+every client, counted from **1 July 2026** (changeable next to the KPI target;
+`eocCountFrom`). A contact is a case note or logged time; a session's note and its
+linked time are one contact, and general time on a day that already has a counted
+contact for the client is the same contact. AOD and Justice keep their own
+figures (their own contacts only), but those contacts are already in SEWB, so the
+annual KPI, the dashboard tile and the All Programs report use **SEWB alone** —
+never SEWB + AOD + Justice. These figures are used for funding acquittal.
 
 **Program structure.** SEWB is the umbrella program; AOD, Justice and Cultural
 Strengthening sit under it. NDIS/Disability and First Peoples Home Ownership are
