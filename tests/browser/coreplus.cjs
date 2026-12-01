@@ -42,7 +42,7 @@ const MDY=[HEAD,
   const eoc=await p.evaluate(()=>clientEpisodeStats('a','sewb').totalContacts);
   ok('C8 a linked note and its time count as ONE contact toward episodes of care', eoc===2, String(eoc));
   const sewb=await p.evaluate(()=>{ const f=fundingProgramStats('sewb'); const r=c=>{ const x=f.rows.find(r=>r.client.id===c); return x?x.totalContacts:0; }; return { a:r('a'), b:r('b'), c:r('c'), dis:clientEpisodeStats('b','disability').totalContacts }; });
-  ok('C8b imported SEWB and intake appointments count toward SEWB episodes of care; NDIS ones count toward Disability, not SEWB', sewb.a===2 && sewb.c===1 && sewb.b===0 && sewb.dis===1, JSON.stringify(sewb));
+  ok('C8b imported SEWB, intake and (since v132) NDIS appointments count toward SEWB episodes of care; NDIS ones also count toward Disability', sewb.a===2 && sewb.c===1 && sewb.b===1 && sewb.dis===1, JSON.stringify(sewb));
   ok('C9 a blank mobile / email on the file is filled from the export (only when ticked; never overwrites)', after.a.replace(/\s/g,'')==='0491570156' && after.b==='alex.sample@example.com', JSON.stringify({a:after.a,b:after.b}));
   await p.evaluate(t=>corePlusLoadText(t,'again.csv'),MDY); await W();
   ok('C10 importing the same export again logs nothing twice', await p.evaluate(()=>_cp.plan.ready.length===0 && _cp.plan.skipped.filter(s=>/Already imported/.test(s.reason)).length===4));

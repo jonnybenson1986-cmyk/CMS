@@ -23,7 +23,7 @@ const SEED=new Function('w',`
   ok('K2 the Reports page KPI shows a "Total incl. partial" card with how it adds up', /Total incl\. partial/i.test(card) && /\n2\n/.test('\n'+card+'\n') && /1 completed \+ 1 partial/.test(card) && /3% of target/.test(card), card);
   ok('K3 the bar shows completed and partial separately, with a key', await p.evaluate(()=>/Completed 1%/.test(document.body.innerText) && /Including partial 3%/.test(document.body.innerText)));
   ok('K4 the summary line gives the total including partial', /Total including partial: 2 of 70/.test(await p.evaluate(()=>document.body.innerText)));
-  ok('K5 the criteria say Family Violence and Men’s Group sessions count as SEWB', /Family Violence and Men’s Group sessions count as SEWB/.test(await p.evaluate(()=>document.body.innerText)));
+  ok('K5 the criteria say every contact in every program counts toward SEWB', /Every contact in every program counts toward SEWB/.test(await p.evaluate(()=>document.body.innerText)));
   const rep=await p.evaluate(()=>buildFundingReport('all'));
   ok('K6 the Official Funding Report shows the total including partial (banner and figures)', /incl\. partial 2 \(3%\)/.test(rep) && /Total incl\. Partial \(1 \+ 1\)/.test(rep));
   await p.evaluate(()=>showPage('dashboard')); await p.waitForTimeout(300);

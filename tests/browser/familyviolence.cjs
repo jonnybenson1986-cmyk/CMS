@@ -25,7 +25,7 @@ const {start}=require('./harness.cjs');
   const eoc=await p.evaluate(()=>({ a:clientEpisodeStats('a','sewb'), b:clientEpisodeStats('b','sewb'), cS:clientEpisodeStats('c','sewb'), cA:clientEpisodeStats('c','aod') }));
   ok('F3 five Family Violence contacts over 12 weeks complete a SEWB episode of care', eoc.a.totalContacts===5 && eoc.a.completeEpisodes===1, JSON.stringify(eoc.a));
   ok('F4 the new Family Violence session counts as a SEWB contact (once, not twice with its time)', eoc.b.totalContacts===1, JSON.stringify(eoc.b));
-  ok('F5 other programs are unchanged: AOD contacts still count to AOD, not SEWB', eoc.cA.completeEpisodes===1 && eoc.cS.totalContacts===0, JSON.stringify({aod:eoc.cA.completeEpisodes,sewb:eoc.cS.totalContacts}));
+  ok('F5 AOD contacts count to AOD, and (since v132) toward SEWB as well', eoc.cA.completeEpisodes===1 && eoc.cS.completeEpisodes===1, JSON.stringify({aod:eoc.cA.completeEpisodes,sewb:eoc.cS.totalContacts}));
   const fs_=await p.evaluate(()=>{ const s=fundingProgramStats('sewb'); const r=s.rows.find(x=>x.client.id==='a'); return { inc:!!r, ep:r&&r.completeEpisodes, tot:s.totalEpisodes }; });
   ok('F6 SEWB funding figures include the Family Violence episode', fs_.inc && fs_.ep===1 && fs_.tot>=1, JSON.stringify(fs_));
   // also a time entry logged directly to Family Violence (no note)

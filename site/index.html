@@ -1380,7 +1380,7 @@ function saveWorkersList() { DB.save('workersList', workersList); FSYNC.pushWork
 let referrals = DB.load('referrals', []);
 // Shown under Sign Out so anyone can check which build they are running.
 // Bump together with CACHE_NAME in service-worker.js on every release.
-const APP_VERSION = 'v131';
+const APP_VERSION = 'v132';
 function saveReferrals() { DB.save('referrals', referrals); FSYNC.pushReferrals(); }
 let timeLogs = DB.load('timelogs', []);
 let fphoApplications = DB.load('fphoApplications', []);
@@ -2028,7 +2028,7 @@ function renderDashboard() {
   <div class="grid-4" style="margin-bottom:20px">
     <div class="stat-card"><div class="label">Active Clients</div><div class="value" style="color:var(--primary-light)">${active}</div><div class="sub">${clients.length} total</div></div>
     <div class="stat-card"><div class="label">Notes This Month</div><div class="value" style="color:var(--info)">${thisMonth}</div><div class="sub">${notes.length} total</div></div>
-    ${(()=>{ const k=fundingKPI(['sewb','aod','justice']); return `<div class="stat-card" style="cursor:pointer" onclick="showPage('reports')" title="Open Reports for the full KPI tracker"><div class="label">Episodes of Care</div><div class="value" style="color:var(--accent)">${k.episodesFY} / ${k.target}</div><div class="sub">${k.pct}% of annual target (${sanitize(k.fy.label)}) · ${sanitize(k.withPartial)} incl. partial</div></div>`; })()}
+    ${(()=>{ const k=fundingKPI(['sewb']); return `<div class="stat-card" style="cursor:pointer" onclick="showPage('reports')" title="Open Reports for the full KPI tracker"><div class="label">Episodes of Care</div><div class="value" style="color:var(--accent)">${k.episodesFY} / ${k.target}</div><div class="sub">Completed since ${sanitize(fmt(k.countFrom+'T00:00'))} · ${k.pct}% of annual target (${sanitize(k.fy.label)}) · ${sanitize(k.withPartial)} incl. partial</div></div>`; })()}
     <div class="stat-card"><div class="label">High Risk</div><div class="value" style="color:var(--danger)">${highRisk}</div><div class="sub">clients flagged</div></div>
   </div>
   <div class="grid-2">
@@ -6082,14 +6082,14 @@ function renderReportsPage() {
   <!-- SECTION: SEWB OFFICIAL FUNDING REPORTS -->
   <div class="card no-print" style="margin-bottom:20px;border-left:4px solid var(--primary)">
     <div class="card-header"><div class="card-title">🏛️ SEWB Official Funding Reports</div></div>
-    <p style="font-size:13px;color:var(--muted);margin-bottom:6px">Completed <strong>episodes of care</strong> for SEWB, AOD and Justice clients — for official funding acquittal.</p>
-    <p style="font-size:12px;color:var(--muted);margin-bottom:16px">Episode criteria: <strong>12 weeks</strong> engaged with the program <strong>and</strong> a minimum of <strong>5 client contacts</strong>. A contact is a case note whose Session Type is that program, or time logged against that program. <strong>Family Violence</strong> and <strong>Men’s Group</strong> sessions count as <strong>SEWB</strong>. Notes left as <strong>GENERAL</strong>, and time left as “Not program-specific”, count once, toward <strong>SEWB</strong> (the umbrella program), so the same contact is never counted for AOD or Justice as well. A general contact on the same day as another counted contact for that client is the same contact. First Peoples Home Ownership is excluded.</p>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:6px">Completed <strong>episodes of care</strong> for SEWB — for official funding acquittal. AOD and Justice are shown on their own as well; their contacts are also part of SEWB.</p>
+    <p style="font-size:12px;color:var(--muted);margin-bottom:16px">Episode criteria: <strong>12 weeks</strong> engaged with the program <strong>and</strong> a minimum of <strong>5 client contacts</strong>. A contact is a case note, or time logged. <strong>Every contact in every program counts toward SEWB</strong>: SEWB, Family Violence, Men’s Group, AOD, Justice, Cultural, Disability/NDIS, Work Foundations, First Peoples Home Ownership and GENERAL. The AOD and Justice figures count only their own contacts, and the annual KPI is the SEWB figure alone, so no contact is counted twice. A session’s note and its time are one contact, and general time on the same day as another counted contact for that client is the same contact. Contacts are counted from <strong>${sanitize(fmt(eocCountFromISO()+'T00:00'))}</strong>.</p>
     ${renderFundingKPIWidget()}
     <div class="grid-3">
       <div class="report-card" onclick="generateFundingReport('sewb')">
         <div class="rc-icon">💚</div>
         <div class="rc-title">SEWB Funding Report</div>
-        <div class="rc-desc">SEWB completed episodes of care — 12 weeks + 5 contacts</div>
+        <div class="rc-desc">SEWB completed episodes of care — every contact in every program · 12 weeks + 5 contacts</div>
         <span class="rc-badge" style="background:#d1fae5;color:#065f46">${fundingProgramStats('sewb').totalEpisodes} episodes</span>
       </div>
       <div class="report-card" onclick="generateFundingReport('aod')">
@@ -6109,8 +6109,8 @@ function renderReportsPage() {
       <div class="report-card" onclick="generateFundingReport('all')" style="border:2px solid var(--primary);background:linear-gradient(135deg,#f0fdf4,#eff6ff)">
         <div class="rc-icon">🏛️</div>
         <div class="rc-title" style="color:var(--primary)">All Programs Funding Report</div>
-        <div class="rc-desc">Combined SEWB + AOD + Justice episodes of care for funding acquittal</div>
-        <span class="rc-badge" style="background:var(--primary);color:#fff">${fundingProgramStats('sewb').totalEpisodes+fundingProgramStats('aod').totalEpisodes+fundingProgramStats('justice').totalEpisodes} total episodes</span>
+        <div class="rc-desc">SEWB episodes of care (which include AOD and Justice contacts), with the AOD and Justice breakdown, for funding acquittal</div>
+        <span class="rc-badge" style="background:var(--primary);color:#fff">${fundingProgramStats('sewb').totalEpisodes} total episodes</span>
       </div>
     </div>
   </div>
@@ -7774,6 +7774,21 @@ const EOC_TIME_PROGRAMS = ['sewb','familyviolence','aod','justice','cultural','m
 const SEWB_COUNTED_TYPES = ['familyviolence', 'mensgroup'];
 function eocProgramOf(type) { const t = String(type || '').toLowerCase(); return SEWB_COUNTED_TYPES.includes(t) ? 'sewb' : t; }
 const EOC_EXCLUDED_PROGRAMS = ['fpho','homeownership'];
+// SEWB episodes of care (v132): EVERY contact in EVERY program counts toward
+// SEWB, as the organisation asked: SEWB, Family Violence, Men's Group, AOD,
+// Justice, Cultural, Disability/NDIS, Work Foundations, First Peoples Home
+// Ownership and GENERAL notes/time, for every client. AOD and Justice still have their own
+// figures (their own contacts only), but those contacts are ALSO in SEWB, so
+// the KPI counts SEWB alone and never adds AOD/Justice on top (double count).
+const EOC_NOT_SEWB = [];   // nothing is left out
+function eocCountsForSewb(type) { return !EOC_NOT_SEWB.includes(String(type || '').toLowerCase()); }
+// Episodes are counted from this date (1 July 2026): contacts before it are
+// left out, so every figure starts fresh from the start of FY 2026–27.
+// Changeable next to the KPI target.
+const EOC_COUNT_FROM_DEFAULT = '2026-07-01';
+function eocCountFromISO() { const v = String(DB.load('eocCountFrom', EOC_COUNT_FROM_DEFAULT) || ''); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : EOC_COUNT_FROM_DEFAULT; }
+function eocCountFrom() { const [y, m, d] = eocCountFromISO().split('-').map(Number); return new Date(y, m - 1, d).getTime(); }
+function setEocCountFrom(v) { if (/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) DB.save('eocCountFrom', v); }
 
 // Which program a time entry belongs to — using only EXPLICIT labels.
 //   1. a program chosen on the time entry itself, or
@@ -7796,14 +7811,12 @@ function timeLogProgram(tl) {
 // SEWB. SEWB is the umbrella every AOD, Justice and Cultural client sits under,
 // so general work with them is SEWB activity. Counting it toward AOD and Justice
 // as well would count one contact up to three times (why it was left out
-// before). Clients who are only NDIS or Home Ownership aren't SEWB clients, so
-// their general contacts don't count. FPHO time is never general.
+// before). Since v132 that includes clients who are only NDIS or Home Ownership.
 const EOC_GENERAL_PROGRAM = 'sewb';
 function eocIsGeneral(type) { const t = String(type || '').toLowerCase(); return !t || t === 'general'; }
 function eocGeneralCountsFor(clientId, program) {
-  if (program !== EOC_GENERAL_PROGRAM) return false;
-  const c = (clients || []).find(x => x && x.id === clientId);
-  return !!c && !isStandaloneOnlyClient(c);
+  // Since v132 every client's general contacts count toward SEWB.
+  return program === EOC_GENERAL_PROGRAM && (clients || []).some(x => x && x.id === clientId);
 }
 function _eocDay(t) { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 
@@ -7817,17 +7830,21 @@ function _eocDay(t) { const d = new Date(t); return `${d.getFullYear()}-${String
 // appointment) on a day that already has a counted contact for the client is
 // the same contact, so it is counted once.
 function eocContactStamps(clientId, program) {
+  const sewb = program === 'sewb';
   const general = eocGeneralCountsFor(clientId, program);
+  const from = eocCountFrom();
   const countedNoteIds = new Set(), countedDays = new Set();
   const stamps = [];
   (notes || []).forEach(n => {
     if (!n || n.clientId !== clientId || !n.created) return;
     if (n.contactType === 'Email') return;     // an email on the file counts through its time entry (logged when it is recorded), not through the note — so once, and not at all if no time was logged
     const type = eocProgramOf(n.type);
-    if (type !== program && !(general && eocIsGeneral(type))) return;
+    if (sewb ? !eocCountsForSewb(type) : type !== program) return;
     const t = new Date(n.created).getTime();
     if (isNaN(t)) return;
-    countedNoteIds.add(n.id); countedDays.add(_eocDay(t));
+    countedNoteIds.add(n.id);                  // even before the start date, so its linked time isn't counted on its own
+    if (t < from) return;
+    countedDays.add(_eocDay(t));
     stamps.push(t);
   });
   const generalTime = [];
@@ -7836,8 +7853,9 @@ function eocContactStamps(clientId, program) {
     if (tl.fromNoteId && countedNoteIds.has(tl.fromNoteId)) return;  // same contact
     const p = eocProgramOf(timeLogProgram(tl));
     const t = new Date(tl.date || tl.created || '').getTime();
-    if (isNaN(t)) return;
+    if (isNaN(t) || t < from) return;
     if (general && eocIsGeneral(p)) { generalTime.push(t); return; }
+    if (sewb) { if (!eocCountsForSewb(p)) return; countedDays.add(_eocDay(t)); stamps.push(t); return; }
     if (!p || p !== program) return;
     if (EOC_EXCLUDED_PROGRAMS.includes(p)) return;                    // FPHO excluded
     if (!EOC_TIME_PROGRAMS.includes(p)) return;
@@ -7886,13 +7904,15 @@ function fundingProgramStats(program) {
   const active  = new Set();
   const genOk = new Map();   // general contacts only add SEWB clients who aren't NDIS/Home Ownership-only
   const countsGeneral = id => { if (!genOk.has(id)) genOk.set(id, eocGeneralCountsFor(id, program)); return genOk.get(id); };
-  (notes||[]).forEach(n=>{ if(!n || !n.clientId) return; const t=eocProgramOf(n.type); if(t===program || (eocIsGeneral(t) && countsGeneral(n.clientId))) active.add(n.clientId); });
-  (timeLogs||[]).forEach(tl=>{ if(!tl || !tl.clientId) return; const p=eocProgramOf(timeLogProgram(tl)); if(p===program || (eocIsGeneral(p) && countsGeneral(tl.clientId))) active.add(tl.clientId); });
+  const counts = t => program==='sewb' ? eocCountsForSewb(t) : t===program;
+  (notes||[]).forEach(n=>{ if(!n || !n.clientId) return; const t=eocProgramOf(n.type); if(counts(t) || (eocIsGeneral(t) && countsGeneral(n.clientId))) active.add(n.clientId); });
+  (timeLogs||[]).forEach(tl=>{ if(!tl || !tl.clientId) return; const p=eocProgramOf(timeLogProgram(tl)); if(counts(p) || (eocIsGeneral(p) && countsGeneral(tl.clientId))) active.add(tl.clientId); });
+  // A client found only through activity is listed when they have a contact
+  // since the start date; earlier activity alone doesn't list them.
   const cl = clients.filter(c=>flagged.has(c.id) || active.has(c.id));
   let totalEpisodes=0, clientsWithEpisode=0, totalContacts=0, partialEpisodes=0, clientsInPartial=0;
   const allEpisodeDates = [];
-  const rows = cl.map(c=>{
-    const s = clientEpisodeStats(c.id, program);
+  const rows = cl.map(c=>({ c, s: clientEpisodeStats(c.id, program) })).filter(x=>flagged.has(x.c.id) || x.s.totalContacts).map(({c, s})=>{
     totalEpisodes += s.completeEpisodes;
     totalContacts += s.totalContacts;
     partialEpisodes += s.partialFraction;
@@ -7901,13 +7921,15 @@ function fundingProgramStats(program) {
     allEpisodeDates.push(...s.episodeEndDates);
     return { client:c, ...s };
   });
-  return { program, clients:cl, rows, totalEpisodes, clientsWithEpisode, totalContacts, partialEpisodes, clientsInPartial, allEpisodeDates };
+  return { program, clients:rows.map(r=>r.client), rows, totalEpisodes, clientsWithEpisode, totalContacts, partialEpisodes, clientsInPartial, allEpisodeDates };
 }
 
 // KPI rollup across the funded programs for a given financial year
+// Since v132 SEWB includes every AOD and Justice contact, so the KPI is SEWB
+// alone; adding AOD or Justice on top would count the same contacts twice.
 function fundingKPI(programs, fy){
   fy = fy || currentFY();
-  const stats = (programs||['sewb','aod','justice']).map(p=>fundingProgramStats(p));
+  const stats = ['sewb'].map(p=>fundingProgramStats(p));
   let episodesFY=0, episodesAll=0, partial=0;
   stats.forEach(s=>{
     episodesAll += s.totalEpisodes;
@@ -7917,14 +7939,14 @@ function fundingKPI(programs, fy){
   const target = fundingKPITarget();
   // Total including partial: completed episodes this year + the partial episode-equivalents still building.
   const withPartial = Math.round((episodesFY + partial) * 10) / 10;
-  return { fy, target, episodesFY, episodesAll, partial: Math.round(partial*10)/10,
+  return { fy, target, countFrom: eocCountFromISO(), episodesFY, episodesAll, partial: Math.round(partial*10)/10,
     pct: target ? Math.round(episodesFY/target*100) : 0,
     withPartial, pctWithPartial: target ? Math.round(withPartial/target*100) : 0, stats };
 }
 
 // On-page KPI tracker widget for the SEWB Official Funding Reports section
 function renderFundingKPIWidget(){
-  const kpi = fundingKPI(['sewb','aod','justice']);
+  const kpi = fundingKPI(['sewb']);
   const bar = Math.min(100, kpi.pct);
   const color = bar>=100 ? '#16a34a' : bar>=60 ? '#2d6a4f' : '#d97706';
   return `
@@ -7934,6 +7956,8 @@ function renderFundingKPIWidget(){
       <div style="display:flex;align-items:center;gap:6px">
         <span style="font-size:12px;color:var(--muted)">Target</span>
         <input type="number" min="1" id="kpi-target-input" value="${sanitize(kpi.target)}" style="width:70px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px;text-align:center">
+        <span style="font-size:12px;color:var(--muted)">Counting from</span>
+        <input type="date" id="kpi-from-input" value="${sanitize(kpi.countFrom)}" style="padding:4px 6px;border:1px solid var(--border);border-radius:6px;font-size:13px">
         <button class="btn btn-sm btn-outline" onclick="saveFundingKPITargetFromInput()">Set</button>
       </div>
     </div>
@@ -7955,12 +7979,14 @@ function renderFundingKPIWidget(){
         : `<strong>${sanitize(kpi.target-kpi.episodesFY)}</strong> more completed episode${kpi.target-kpi.episodesFY!==1?'s':''} needed to reach the target.`}
       &nbsp;·&nbsp; <strong>${sanitize(kpi.partial)}</strong> partial episode-equivalents are currently building toward completion
       &nbsp;·&nbsp; Total including partial: <strong>${sanitize(kpi.withPartial)}</strong> of ${sanitize(kpi.target)}.
+      <br>Every contact in every program counts toward SEWB, counted from <strong>${sanitize(fmt(kpi.countFrom+'T00:00'))}</strong>.
     </div>
   </div>`;
 }
 function saveFundingKPITargetFromInput(){
   const v = document.getElementById('kpi-target-input')?.value;
   setFundingKPITarget(v);
+  setEocCountFrom(document.getElementById('kpi-from-input')?.value);
   showToast('Annual KPI target updated ✓');
   showPage('reports');
 }
@@ -8035,16 +8061,19 @@ function buildFundingReport(program) {
     ? 'SEWB Official Funding Report — All Programs'
     : `${sanitize(FUNDING_PROGRAMS[program]?.label||program)} Official Funding Report`;
   const allStats = progs.map(p=>fundingProgramStats(p));
-  const grandEpisodes = allStats.reduce((a,s)=>a+s.totalEpisodes,0);
-  const grandClients  = allStats.reduce((a,s)=>a+s.clients.length,0);
-  const grandWithEp   = allStats.reduce((a,s)=>a+s.clientsWithEpisode,0);
+  // SEWB already holds every AOD and Justice contact, so totals come from SEWB
+  // alone whenever it is in the report (never SEWB + AOD + Justice).
+  const totStats = allStats.some(s=>s.program==='sewb') ? allStats.filter(s=>s.program==='sewb') : allStats;
+  const grandEpisodes = totStats.reduce((a,s)=>a+s.totalEpisodes,0);
+  const grandClients  = totStats.reduce((a,s)=>a+s.clients.length,0);
+  const grandWithEp   = totStats.reduce((a,s)=>a+s.clientsWithEpisode,0);
 
-  const grandPartial = allStats.reduce((a,s)=>a+s.partialEpisodes,0);
+  const grandPartial = totStats.reduce((a,s)=>a+s.partialEpisodes,0);
   const kpi = fundingKPI(progs);
   const kpiBar = Math.min(100, kpi.pct);
   const kpiColor = kpiBar>=100 ? '#16a34a' : kpiBar>=60 ? '#2d6a4f' : '#d97706';
 
-  let body = reportHeader(title, `Episodes of Care · ${sanitize(kpi.fy.label)} · Criteria: ${EOC_WEEKS} weeks engaged + minimum ${EOC_MIN_CONTACTS} client contacts`);
+  let body = reportHeader(title, `Episodes of Care · ${sanitize(kpi.fy.label)} · Contacts from ${sanitize(fmt(eocCountFromISO()+'T00:00'))} · Criteria: ${EOC_WEEKS} weeks engaged + minimum ${EOC_MIN_CONTACTS} client contacts`);
   // Annual KPI banner
   body += `<div style="border:2px solid ${kpiColor};border-radius:8px;padding:14px 16px;margin-bottom:16px;background:#f8fbf9">
     <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
@@ -8060,17 +8089,18 @@ function buildFundingReport(program) {
   body += `<div class="stat-row">
     <div class="stat-box"><div class="sv">${sanitize(kpi.episodesFY)}</div><div class="sl">Complete Episodes (${sanitize(kpi.fy.label)})</div></div>
     <div class="stat-box"><div class="sv">${sanitize(kpi.withPartial)}</div><div class="sl">Total incl. Partial (${sanitize(kpi.episodesFY)} + ${sanitize(kpi.partial)})</div></div>
-    <div class="stat-box"><div class="sv">${grandEpisodes}</div><div class="sl">Complete Episodes (all time)</div></div>
+    <div class="stat-box"><div class="sv">${grandEpisodes}</div><div class="sl">Complete Episodes (since ${sanitize(fmt(eocCountFromISO()+'T00:00'))})</div></div>
     <div class="stat-box"><div class="sv">${Math.round(grandPartial*10)/10}</div><div class="sl">Partial Episode-Equivalents</div></div>
     <div class="stat-box"><div class="sv">${grandWithEp}/${grandClients}</div><div class="sl">Clients with ≥1 Episode</div></div>
   </div>`;
   body += `<div style="background:#f0f7f3;border:1px solid #cde5d8;border-radius:6px;padding:10px 14px;font-size:11px;margin-bottom:16px;line-height:1.6">
-    <strong>Episode of Care — definition.</strong> A completed episode is a period of <strong>${EOC_WEEKS} weeks (${EOC_DAYS} days)</strong> of engagement with the program containing a minimum of <strong>${EOC_MIN_CONTACTS} recorded client contacts</strong> (case notes or time tagged to the program; Family Violence and Men's Group sessions count as SEWB; GENERAL notes and not-program-specific time count toward SEWB only, once). A client may accrue multiple consecutive episodes; a window that has not yet reached both thresholds is shown as <em>in&nbsp;progress</em>.
+    <strong>Episode of Care — definition.</strong> A completed episode is a period of <strong>${EOC_WEEKS} weeks (${EOC_DAYS} days)</strong> of engagement with the program containing a minimum of <strong>${EOC_MIN_CONTACTS} recorded client contacts</strong> (case notes or logged time). Every contact in every program counts toward SEWB — Family Violence and Men's Group sessions count as SEWB, as do AOD, Justice, Cultural, Disability/NDIS, Work Foundations, First Peoples Home Ownership and GENERAL contacts. AOD and Justice figures count only their own contacts and are already included in SEWB, so they are not added to the total. Contacts are counted from ${sanitize(fmt(eocCountFromISO()+'T00:00'))}. A client may accrue multiple consecutive episodes; a window that has not yet reached both thresholds is shown as <em>in&nbsp;progress</em>.
   </div>`;
 
   allStats.forEach(s=>{
     const meta = FUNDING_PROGRAMS[s.program] || { label:s.program };
     body += `<h2>${sanitize(meta.label)} — ${sanitize(s.totalEpisodes)} Complete Episode${s.totalEpisodes!==1?'s':''} of Care (${s.clients.length} client${s.clients.length!==1?'s':''})</h2>`;
+    if (s.program!=='sewb' && totStats!==allStats) body += `<p style="font-size:11px;color:#6b7280;margin:-4px 0 8px">These ${sanitize(meta.label)} contacts are also counted in SEWB above, so they are not added to the total.</p>`;
     body += `<table><tr><th>Client</th><th>First Contact</th><th>Last Contact</th><th>Weeks Engaged</th><th>Contacts</th><th>Complete Episodes</th><th>Partial Progress</th><th>Status</th></tr>`;
     const sorted = [...s.rows].sort((a,b)=> b.completeEpisodes-a.completeEpisodes || b.totalContacts-a.totalContacts);
     body += (sorted.map(r=>{
