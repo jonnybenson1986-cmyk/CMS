@@ -154,7 +154,7 @@ const connect=p=>p.evaluate(ME=>{ outlookOrgConfig={clientId:'11111111-2222-3333
   ok('E22e what was chosen stays put while the form is open', await p.evaluate(()=>document.getElementById('mc-program').value==='aod' && document.getElementById('mc-mins').value==='20'));
   await p.click('#mc-send'); await T(600);
   const rc=await p.evaluate(()=>({t:timeLogs.filter(t=>t.clientId==='c').map(t=>[t.minutes,t.program]), n:notes.filter(x=>x.clientId==='c').map(x=>x.type), aod:clientEpisodeStats('c','aod').totalContacts, sewb:clientEpisodeStats('c','sewb').totalContacts}));
-  ok('E22f 20 minutes go to AOD — one AOD contact, SEWB unchanged', rc.t.length===1 && rc.t[0][0]===20 && rc.t[0][1]==='aod' && rc.n.join()==='aod' && rc.aod===before.aod+1 && rc.sewb===before.sewb, JSON.stringify({rc,before}));
+  ok('E22f 20 minutes go to AOD — one AOD contact, which (since v132) also counts once toward SEWB', rc.t.length===1 && rc.t[0][0]===20 && rc.t[0][1]==='aod' && rc.n.join()==='aod' && rc.aod===before.aod+1 && rc.sewb===before.sewb+1, JSON.stringify({rc,before}));
   // no time-taking program → General; and unticking records nothing (clients with no program at all are put under SEWB by the CMS)
   await p.evaluate(()=>emailClient('d')); await T(250);
   ok('E22g a client only in Home Ownership (no program that takes time): time is logged as General', await p.evaluate(()=>[...document.querySelectorAll('#mc-program option')].map(o=>o.value).join()==='general'), await p.evaluate(()=>JSON.stringify({o:[...document.querySelectorAll('#mc-program option')].map(o=>o.value), open:!!document.getElementById('mail-compose'), cl:document.getElementById('mc-client')?.value, d:clients.find(x=>x.id==='d')})));

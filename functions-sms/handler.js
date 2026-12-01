@@ -57,6 +57,12 @@ async function handleOutbox(snap, teamId, env) {
   await ref.update(Object.assign({ status: result.status, reason: result.reason, to: result.to || '', toFull: result.toFull || '',
     providerId: result.providerId || '', processedAt: now }, result.status === 'sent' ? { sentAt: now, parts: result.parts, cost: result.cost, message: result.message || '' } : {}));
   if (result.status === 'sent') {
+    // 15 minutes on the client's file for every text sent (id fixed by the text, so written once).
+    if (req.clientId) {
+      const outId = snap.id || ref.id;
+      try { await team.collection('timelogs').doc('sms-' + outId).set(lib.textTimeLog(outId, req, now)); }
+      catch (e) { console.warn('time entry for text not saved:', e && e.message); }
+    }
     await usageRef.set({ month, sent: env.increment(1), parts: env.increment(result.parts), cost: env.increment(result.cost),
       budget: Number(env.monthlyBudget) || lib.DEFAULT_MONTHLY_BUDGET, costPerPart: Number(env.costPerPart) || lib.DEFAULT_COST_PER_PART, updatedAt: now }, { merge: true });
   } else if (/budget/i.test(result.reason)) {
@@ -114,9 +120,21 @@ async function handleInbound(req, res, env) {
   const mobile = lib.auMobile(got.doc.fromFull);
   if (mobile && got.doc.optOut === 'stop') await team.collection('smsOptOut').doc(mobile).set({ mobile, at: got.doc.receivedAt, via: 'Replied STOP', clientId: got.doc.clientId });
   if (mobile && got.doc.optOut === 'start') await team.collection('smsOptOut').doc(mobile).delete();
+  // "YES" to a handbook or intake text: record that the client got the document.
+  let acked = null;
+  if (got.doc.ack && got.doc.clientId) {
+    const sent = (await team.collection('smsOutbox').where('clientId', '==', got.doc.clientId).limit(200).get()).docs
+      .map(d => ({ id: d.id, kind: d.get('kind'), status: d.get('status'), sentAt: d.get('sentAt') || '', ackAt: d.get('ackAt') || '' }));
+    acked = lib.ackTarget(sent);
+    if (acked) {
+      await team.collection('smsOutbox').doc(acked.id).update({ ackAt: got.doc.receivedAt, ackReply: got.id });
+      await ref.update({ ackFor: acked.id, ackKind: acked.kind });
+    }
+  }
   await team.collection('auditlog').add({
     ts: got.doc.receivedAt, worker: 'system', role: '', page: 'cloud-function', server: true,
-    action: got.doc.optOut === 'stop' ? 'Text received - client replied STOP (texts switched off)' : got.doc.optOut === 'start' ? 'Text received - client replied START (texts back on)' : 'Text received',
+    action: got.doc.optOut === 'stop' ? 'Text received - client replied STOP (texts switched off)' : got.doc.optOut === 'start' ? 'Text received - client replied START (texts back on)'
+      : acked ? 'Text received - client confirmed receipt of the ' + (acked.kind === 'intake' ? 'intake form' : 'handbook') : 'Text received',
     detail: `${got.doc.from} - ${got.doc.clientId ? 'matched to the client (' + (got.doc.matchedBy === 'last-text' ? 'last text sent to this number' : 'phone number on file') + ')' : 'not matched to a client - waiting for a manager'}`,
     clientId: got.doc.clientId || '',
   });
