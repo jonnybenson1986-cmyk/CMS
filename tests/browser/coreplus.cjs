@@ -53,5 +53,18 @@ const MDY=[HEAD,
   const MIX=[HEAD,'Jordan Citizen,Attended,Jon Benson,20/10/2026 10:00,30 minutes,30,SEWB,,Office,,Jon Benson,,,','Jordan Citizen,Attended,Jon Benson,10/21/2026 10:00,30 minutes,30,SEWB,,Office,,Jon Benson,,,'].join('\n');
   await p.evaluate(t=>corePlusLoadText(t,'mixed.csv'),MIX); await W();
   ok('C12 a file that mixes both ways is not guessed: nothing is logged and it says why', await p.evaluate(()=>_cp.plan.dateOrder.used==='mixed' && _cp.plan.ready.length===0 && _cp.plan.skipped.every(s=>/mixes day\/month and month\/day/.test(s.reason)) && /can.t be read safely/.test(document.getElementById('cp-dates').innerText)));
+  // ---- pasted into Bulk Client Import instead (as copied from Excel: tab-separated, BOOKED BY with its
+  //      own booking time in day/month, appointment date month/day, no Minutes column) ----
+  const TSV=['CLIENT NAME/SUBJECT\tAPPOINTMENT STATUS\tBOOKED BY\tAPPOINTMENT DATE\tAPPOINTMENT LENGTH\tAPPOINTMENT TYPE\tAPPOINTMENT NOTES\tLOCATION\tCLIENT GROUP\tBOOKED FOR',
+   'Jordan Citizen\tAttended\tJon Benson 02/09/2026 3:29 PM\t9/2/2026 13:30\t2 hours, 0 minutes\tSEWB\tSEWB\tSEWB\tS.E.W.B\tJon Benson',
+   'Casey Example\tAttended\tJon Benson 28/07/2026 1:22 PM\t7/28/2026 12:00\t15 minutes\tSEWB\tattempted call\tSEWB\tA.O.D\tJon Benson',
+   'Alex Sample\tAttended\tJade Atkinson 03/07/2026 1:59 PM\t7/3/2026 13:45\t30 minutes\tSEWB\tSEWB\tSEWB\tA.O.D\tJade Atkinson'].join('\n');
+  await p.evaluate(()=>{ const b=document.getElementById('bulk-import-body'); if(b) b.style.display=''; const d=document.getElementById('bulk-dest'); if(d) d.value='update'; });
+  await p.fill('#bulk-paste', TSV); await W(600);
+  const bulk=await p.evaluate(()=>({ msg:(document.getElementById('bulk-is-appointments')||{}).innerText||'', cpOpen:document.getElementById('coreplus-body').style.display!=='none', order:_cp.plan&&_cp.plan.dateOrder.used, ready:(_cp.plan?_cp.plan.ready:[]).map(r=>r.client.id+' '+r.date+' '+r.time+' '+r.minutes+' '+r.worker).sort(), noName:/\(no name\)/.test(document.getElementById('bulk-preview').innerText) }));
+  ok('C13 appointments pasted into Bulk Client Import are recognised and handed to the Appointment Import (no more "(no name)")', /list of 3 appointments/.test(bulk.msg) && bulk.cpOpen && !bulk.noName, JSON.stringify(bulk));
+  ok('C14 …which matches each name to its file and reads the appointment dates month/day (not the booking time): 2 Sep, 28 Jul, 3 Jul — worker from BOOKED FOR', bulk.order==='mdy' && JSON.stringify(bulk.ready)===JSON.stringify(['a 2026-09-02 13:30 120 Jon Benson','b 2026-07-03 13:45 30 Jade Atkinson','c 2026-07-28 12:00 15 Jon Benson']), JSON.stringify(bulk.ready));
+  await p.fill('#bulk-paste','Name\tAddress\tMobile\nCitizen Jordan\t1 Synthetic St\t0491 570 156'); await W(400);
+  ok('C15 a real client-details paste still goes to the client import as before', await p.evaluate(()=>!document.getElementById('bulk-is-appointments')));
   await done('COREPLUS IMPORT — DATES, TIME AND CASE NOTES');
 })().catch(e=>{ console.error(e); process.exit(1); });

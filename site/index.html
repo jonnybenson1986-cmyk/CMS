@@ -1380,7 +1380,7 @@ function saveWorkersList() { DB.save('workersList', workersList); FSYNC.pushWork
 let referrals = DB.load('referrals', []);
 // Shown under Sign Out so anyone can check which build they are running.
 // Bump together with CACHE_NAME in service-worker.js on every release.
-const APP_VERSION = 'v130';
+const APP_VERSION = 'v131';
 function saveReferrals() { DB.save('referrals', referrals); FSYNC.pushReferrals(); }
 let timeLogs = DB.load('timelogs', []);
 let fphoApplications = DB.load('fphoApplications', []);
@@ -7027,11 +7027,31 @@ function _bulkUpdateConfirm(raw) {
   showToast(`✅ Updated ${res.files} client file${res.files!==1?'s':''}`);
 }
 
+// An appointment list (e.g. a CorePlus export: client name, appointment date, length, status/type) is
+// time to log, not client details — so it goes to the Appointment Import, which matches each name to its
+// client file and logs the time on the appointment's date.
+function _bulkLooksLikeAppointments(raw) {
+  try { const t = corePlusTable(_parseDelimited(raw)); return !t.error && t.rows.length && (t.hasStatus || t.rows.some(r => r.type)) ? t.rows.length : 0; } catch (_) { return 0; }
+}
+function bulkSendToAppointmentImport() {
+  const raw = document.getElementById('bulk-paste')?.value?.trim(); if (!raw) return;
+  const body = document.getElementById('coreplus-body'); if (body) body.style.display = '';
+  corePlusLoadText(raw, 'pasted appointments');
+  const card = document.getElementById('coreplus-card'); if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 function bulkImportPreview() {
   const raw = document.getElementById('bulk-paste')?.value?.trim();
   const el = document.getElementById('bulk-preview');
   if(!el) return;
   if(!raw) { el.innerHTML=''; return; }
+  const appts = _bulkLooksLikeAppointments(raw);
+  if (appts) {
+    el.innerHTML = `<div class="alert alert-info" id="bulk-is-appointments" style="font-size:13px;display:block">
+      📅 <strong>This is a list of ${appts} appointments</strong>, not client details. Appointments are logged as <strong>time on each client's file</strong>, on the appointment's date — that's done by the <strong>⏱️ CorePlus Appointment Import</strong> on this page, and your paste has been put there.
+      <div style="margin-top:8px"><button class="btn btn-sm btn-primary" onclick="bulkSendToAppointmentImport()">Go to the Appointment Import →</button></div></div>`;
+    bulkSendToAppointmentImport();
+    return;
+  }
 
   if(document.getElementById('bulk-dest')?.value==='update') {
     const recs = parseImportText(raw);
@@ -19742,7 +19762,7 @@ function corePlusCardHTML() {
     <div class="card-header"><div class="card-title">⏱️ CorePlus Appointment Import</div>
       <button class="btn btn-sm btn-outline" onclick="const b=document.getElementById('coreplus-body');b.style.display=b.style.display==='none'?'':'none'">Show / Hide</button></div>
     <div id="coreplus-body" style="display:none">
-      <p style="font-size:13px;color:var(--muted);margin-bottom:12px">Upload the CorePlus appointment export (.xlsx or .csv) or paste it. Each attended appointment is logged as time on the matching <strong>existing</strong> client file — open or closed. No new files are created. Lengths are converted to <strong>minutes</strong>, the unit this system uses. Importing the same export again never logs an appointment twice. Nothing changes until you press Log.</p>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:12px">Upload the CorePlus appointment export (.xlsx or .csv) or paste it (rows copied from Excel, with the heading row). Dates written day/month or month/day are both understood — the preview shows which. Each attended appointment is logged as time on the matching <strong>existing</strong> client file — open or closed. No new files are created. Lengths are converted to <strong>minutes</strong>, the unit this system uses. Importing the same export again never logs an appointment twice. Nothing changes until you press Log.</p>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
         <input type="file" id="cp-file" accept=".csv,.xlsx,.txt" onchange="corePlusLoadFile(this)">
         <label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="cp-contacts"> Also fill a <strong>blank</strong> mobile / email on the client file (never overwrites)</label>
