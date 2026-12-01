@@ -21,7 +21,7 @@ test('sends to the client mobile from the record, in +61 format, with the templa
   const d = deps(); const r = await lib.processRequest({ kind: 'handbook', clientId: 'c1', requestedBy: 'u1' }, d);
   assert.equal(r.status, 'sent'); assert.equal(r.to, '0491 ••• 156'); assert.equal(r.providerId, 'MSG123');
   assert.equal(d.sent.length, 1); assert.equal(d.sent[0].to, '+61491570156');
-  assert.match(d.sent[0].body, /^Hi Jordy, welcome to Worn Gundidj\./);
+  assert.match(d.sent[0].body, /^Hi Jordy, (welcome to Worn Gundidj\.|your Worn Gundidj handbook:).*Reply YES when you get it\./);
   assert.ok(d.sent[0].body.includes(URL_)); assert.ok(!/Citizen|0491/.test(d.sent[0].body));
 });
 test('request text or numbers from the browser are ignored (only clientId is used)', async () => {
@@ -267,4 +267,13 @@ test('link Twilio: wrong details, a closed account or no SMS number are explaine
   assert.match((await lib.linkTwilio({ accountSid: SID, authToken: TOKEN, from: '0400 000 000' }, d({ numbers: two }))).error, /isn't a number on this Twilio account/);
   const w = await lib.linkTwilio({ accountSid: SID, authToken: TOKEN }, d({ webhookFail: true }));
   assert.equal(w.state, 'linked'); assert.equal(w.status.webhookSet, false); assert.match(w.status.webhookError, /nope/);
+});
+
+test('document texts ask for a YES and still fit in one SMS; YES-style replies are recognised', () => {
+  const c = { fullName: 'Bartholomew Montgomery-Smith' };
+  const hb = lib.handbookMessage(c, 'https://worn-gundidj-cms.web.app/hb');
+  const ik = lib.intakeMessage(c, 'https://candid-trifle-167698.netlify.app/i#spareteam.AbCdEfGhIjKlMnOpQrStUv', 14);
+  for (const m of [hb, ik]) { assert.match(m, /Reply YES when you get it\./); assert.equal(lib.smsParts(m), 1); }
+  for (const y of ['Yes', 'yes!', 'Y', 'Got it', 'yes got it', 'OK thanks', 'Received']) assert.ok(lib.ackWord(y), y);
+  for (const n of ['No', 'yes but when?', 'STOP', '', 'Can I come Tuesday']) assert.ok(!lib.ackWord(n), n);
 });

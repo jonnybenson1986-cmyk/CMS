@@ -100,14 +100,19 @@ test('intake link: texted once, only for that client, only while open', async ()
   const fire = async (id, data) => { store.set(T + '/smsOutbox/' + id, data); await handleOutbox(snap(T + '/smsOutbox/' + id), 'worngundidj', env); return store.get(T + '/smsOutbox/' + id); };
   const ok = await fire('i1', { kind: 'intake', clientId: 'c1', linkId: LINK, requestedBy: 'u', requestedByName: 'Sam' });
   assert.equal(ok.status, 'sent'); assert.equal(sent.length, 1); assert.equal(sent[0].to, '+61491570156');
-  assert.equal(sent[0].body, 'Hi Jordan, please fill in your Worn Gundidj intake form: https://cms.example.org/i#' + LINK + ' (works 7 days). Questions? (03) 5561 5315');
+  assert.equal(sent[0].body, 'Hi Jordan, your Worn Gundidj intake form: https://cms.example.org/i#' + LINK + ' (works 7 days). Reply YES when you get it.');
   assert.equal(lib.smsParts(sent[0].body), 1);
+  const tl = store.get(T + '/timelogs/sms-i1');
+  assert.ok(tl, '15 minutes logged for the sent text');
+  assert.deepEqual([tl.clientId, tl.minutes, tl.worker, tl.activity, tl.notes, tl.id], ['c1', 15, 'Sam', 'Text Message', 'Text sent: Intake form link', 'sms-i1']);
+  assert.match(tl.date, /^\d{4}-\d{2}-\d{2}$/);
   assert.match((await fire('i2', { kind: 'intake', clientId: 'c1', linkId: LINK, requestedBy: 'u' })).reason, /already texted/);
   assert.match((await fire('i3', { kind: 'intake', clientId: 'c2', linkId: LINK, requestedBy: 'u' })).reason, /not found for this client/);
   assert.match((await fire('i4', { kind: 'intake', clientId: 'c1', linkId: 'OldLinkOldLinkOldLink1', requestedBy: 'u' })).reason, /expired/);
   assert.match((await fire('i5', { kind: 'intake', clientId: 'c1', linkId: 'x', requestedBy: 'u' })).reason, /No intake link/);
   assert.equal(sent.length, 1);
   assert.ok([...store.keys()].some(k => k.startsWith(T + '/auditlog/') && store.get(k).action === 'Intake form link texted (automatic)'));
+  assert.equal([...store.keys()].filter(k => k.startsWith(T + '/timelogs/')).length, 1, 'texts that were not sent log no time');
 });
 
 // ---- replies (Twilio webhook) ----
@@ -233,4 +238,36 @@ test('link request: only a System Manager; the token is kept privately and the r
   await fire('r3', { action: 'unlink', requestedBy: 'u1', requestedByName: 'Jon Benson' });
   assert.equal(store.get(T + '/smsPrivate/twilio'), undefined); assert.equal(store.get(T + '/smsLink/status').linked, false);
   assert.equal(await twilioCredsFor(db, 'worngundidj'), null);
+});
+
+test('a YES reply confirms the latest handbook/intake text; other replies and old texts do not', async () => {
+  const { store, db } = memoryFirestore();
+  const T = 'teams/worngundidj', TOKEN = 'synthetic-auth-token', HOOK = 'https://australia-southeast1-demo.cloudfunctions.net/receiveSms';
+  const ago = (d) => new Date(Date.now() - d * 864e5).toISOString();
+  store.set(T + '/clients/c1', { fullName: 'Citizen Jordan', phone: '0491 570 156', ifSafeContact: 'Yes', status: 'active' });
+  store.set(T + '/smsOutbox/old', { kind: 'handbook', clientId: 'c1', toFull: '0491570156', status: 'sent', sentAt: ago(40) });
+  store.set(T + '/smsOutbox/hb', { kind: 'handbook', clientId: 'c1', toFull: '0491570156', status: 'sent', sentAt: ago(3) });
+  store.set(T + '/smsOutbox/in', { kind: 'intake', clientId: 'c1', toFull: '0491570156', status: 'sent', sentAt: ago(1) });
+  store.set(T + '/smsOutbox/msg', { kind: 'message', clientId: 'c1', toFull: '0491570156', status: 'sent', sentAt: ago(0.5) });
+  const call = async (sid, body) => {
+    const url = HOOK + '?team=worngundidj', fields = { MessageSid: sid, From: '+61491570156', To: '+61400000001', Body: body, NumMedia: '0' };
+    const sig = lib.twilioSignature(TOKEN, url, fields);
+    const req = { method: 'POST', body: fields, query: { team: 'worngundidj' }, originalUrl: '/?team=worngundidj', get: (h) => ({ 'x-twilio-signature': sig })[h.toLowerCase()] };
+    const res = { status() { return this; }, set() { return this; }, send(b) { return this; } };
+    await handleInbound(req, res, { db, authToken: TOKEN, webhookUrl: HOOK, provider: 'twilio' });
+  };
+  await call('SM00000000000000000011', 'Can I come Tuesday?');
+  assert.ok(!store.get(T + '/smsOutbox/in').ackAt, 'an ordinary reply confirms nothing');
+  await call('SM00000000000000000012', 'Yes got it!');
+  assert.ok(store.get(T + '/smsOutbox/in').ackAt, 'YES confirms the latest document text (the intake link)');
+  assert.equal(store.get(T + '/smsOutbox/in').ackReply, 'SM00000000000000000012');
+  assert.equal(store.get(T + '/smsInbox/SM00000000000000000012').ackFor, 'in');
+  assert.ok(!store.get(T + '/smsOutbox/hb').ackAt && !store.get(T + '/smsOutbox/msg').ackAt);
+  await call('SM00000000000000000013', 'yes');
+  assert.ok(store.get(T + '/smsOutbox/hb').ackAt, 'a second YES confirms the handbook');
+  await call('SM00000000000000000014', 'YES');
+  assert.ok(!store.get(T + '/smsOutbox/old').ackAt, 'texts older than 30 days are not confirmed');
+  assert.equal(store.get(T + '/smsInbox/SM00000000000000000014').ackFor, undefined);
+  const audits = [...store.keys()].filter(k => k.startsWith(T + '/auditlog/')).map(k => store.get(k).action);
+  assert.ok(audits.includes('Text received - client confirmed receipt of the intake form') && audits.includes('Text received - client confirmed receipt of the handbook'));
 });

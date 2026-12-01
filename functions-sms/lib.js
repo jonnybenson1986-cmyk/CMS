@@ -93,21 +93,50 @@ function _fit(variants) {
   for (const v of variants) { const t = toGsm(v); if (smsParts(t) === 1) return t; }
   return toGsm(variants[variants.length - 1]);
 }
+// Document texts ask the client to reply YES, so the file records that they got it (ackWord below).
+// Every variant keeps "Reply YES"; the phone number is dropped first if it won't fit in one SMS.
 function handbookMessage(client, handbookUrl) {
   const n = firstName(client), s = firstName(client, 10);
   return _fit([
-    `Hi ${n}, welcome to Worn Gundidj. Your Participant Handbook: ${handbookUrl} Questions? Call ${ORG_PHONE}`,
-    `Hi ${s}, your Worn Gundidj handbook: ${handbookUrl} Questions? ${ORG_PHONE}`,
-    `Worn Gundidj handbook: ${handbookUrl} Questions? ${ORG_PHONE}`,
+    `Hi ${n}, welcome to Worn Gundidj. Your Participant Handbook: ${handbookUrl} Please reply YES when you get it. Questions? ${ORG_PHONE}`,
+    `Hi ${s}, your Worn Gundidj handbook: ${handbookUrl} Reply YES when you get it. Questions? ${ORG_PHONE}`,
+    `Hi ${s}, your Worn Gundidj handbook: ${handbookUrl} Reply YES when you get it.`,
+    `Worn Gundidj handbook: ${handbookUrl} Reply YES when you get it.`,
   ]);
 }
 function intakeMessage(client, linkUrl, days) {
   const n = firstName(client), s = firstName(client, 10), d = Math.max(1, Math.round(days || 7));
   return _fit([
-    `Hi ${n}, please fill in your Worn Gundidj intake form: ${linkUrl} (works ${d} days). Questions? ${ORG_PHONE}`,
-    `Hi ${s}, your Worn Gundidj intake form: ${linkUrl} (works ${d} days). Questions? ${ORG_PHONE}`,
-    `Worn Gundidj intake form: ${linkUrl} Questions? ${ORG_PHONE}`,
+    `Hi ${n}, please fill in your Worn Gundidj intake form: ${linkUrl} (works ${d} days). Reply YES when you get it. Questions? ${ORG_PHONE}`,
+    `Hi ${s}, your Worn Gundidj intake form: ${linkUrl} (works ${d} days). Reply YES when you get it.`,
+    `Hi ${s}, your Worn Gundidj intake form: ${linkUrl} Reply YES when you get it.`,
+    `Worn Gundidj intake form: ${linkUrl} Reply YES when you get it.`,
   ]);
+}
+// "Yes, got it" style replies (the whole reply, any case) confirm a document text arrived.
+const ACK_WORDS = ['YES', 'Y', 'YEP', 'YEAH', 'YEA', 'YA', 'YUP', 'OK', 'OKAY', 'RECEIVED', 'GOTIT', 'GOT', 'CONFIRM', 'CONFIRMED',
+  'YESGOTIT', 'YESRECEIVED', 'YESTHANKS', 'YESTHANKYOU', 'GOTITTHANKS', 'RECEIVEDTHANKS', 'THANKSGOTIT', 'OKTHANKS'];
+function ackWord(body) {
+  const w = String(body || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
+  return !!w && ACK_WORDS.includes(w);
+}
+const ACK_WINDOW_DAYS = 30;
+// The document text a YES reply confirms: the client's latest sent handbook/intake text in the last
+// 30 days that isn't confirmed yet. texts: [{ id, kind, status, sentAt, ackAt }]
+function ackTarget(texts, nowMs) {
+  const since = (nowMs || Date.now()) - ACK_WINDOW_DAYS * 864e5;
+  return (texts || []).filter(t => t && (t.kind === 'handbook' || t.kind === 'intake') && t.status === 'sent' && !t.ackAt && Date.parse(t.sentAt || '') >= since)
+    .sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)))[0] || null;
+}
+// Every text the service sends logs this much time on the client's file (one entry per text).
+const TEXT_LOG_MINUTES = 15;
+function melbourneDate(d) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d || new Date()); }
+// The time entry for a sent text. Its id is fixed by the text, so it is only ever written once.
+function textTimeLog(outboxId, req, sentAtIso) {
+  const what = req.kind === 'handbook' ? 'Participant Handbook' : req.kind === 'intake' ? 'Intake form link' : 'Message';
+  return { id: 'sms-' + outboxId, clientId: String(req.clientId || ''), date: melbourneDate(new Date(sentAtIso)), minutes: TEXT_LOG_MINUTES,
+    activity: 'Text Message', type: 'SMS', source: 'Text', worker: String(req.requestedByName || ''), notes: 'Text sent: ' + what,
+    smsOutboxId: String(outboxId), created: sentAtIso };
 }
 const money = v => '$' + (Math.round(v * 100) / 100).toFixed(2);
 // Several teams share the CMS. A link for a team other than Worn Gundidj carries the team:
@@ -268,7 +297,7 @@ async function processInbound(p, deps) {
     id: sid,
     doc: { providerId: sid, from: mobile ? maskPhone(mobile) : fromFull, fromFull, to: String(p.To || '').slice(0, 20), body,
       numMedia: Math.max(0, Math.min(10, parseInt(p.NumMedia, 10) || 0)), receivedAt: new Date().toISOString(),
-      clientId, matchedBy, candidates, status: 'new', optOut: optOutWord(body) },
+      clientId, matchedBy, candidates, status: 'new', optOut: optOutWord(body), ack: ackWord(body) },
   };
 }
 
@@ -331,5 +360,5 @@ async function linkTwilio(req, deps) {
   };
 }
 
-module.exports = { linkTwilio, twilioNumber, maskSid, givenName, normaliseMessage, twilioSignature, validTwilioSignature, optOutWord, inboundNumber, processInbound, MESSAGE_MAX_CHARS, MESSAGE_MAX_PARTS, INBOUND_MAX_CHARS, teamLinkPart, auMobile, toE164, maskPhone, firstName, handbookMessage, intakeMessage, toGsm, smsParts, budgetMonth, processRequest, providerRequest, sendViaProvider,
+module.exports = { ackWord, ackTarget, ACK_WINDOW_DAYS, textTimeLog, TEXT_LOG_MINUTES, melbourneDate, linkTwilio, twilioNumber, maskSid, givenName, normaliseMessage, twilioSignature, validTwilioSignature, optOutWord, inboundNumber, processInbound, MESSAGE_MAX_CHARS, MESSAGE_MAX_PARTS, INBOUND_MAX_CHARS, teamLinkPart, auMobile, toE164, maskPhone, firstName, handbookMessage, intakeMessage, toGsm, smsParts, budgetMonth, processRequest, providerRequest, sendViaProvider,
   HOURLY_CAP, DEFAULT_MONTHLY_BUDGET, DEFAULT_COST_PER_PART };

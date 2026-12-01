@@ -150,6 +150,22 @@ managers and supervisors, who put it on the right file or dismiss it.
   `START`. The file shows "replied STOP".
 * **Audit log:** each text sent or received is logged with who and when, but not the words.
 
+### Documents by text, time logged, and receipts (v133)
+
+- **Texting documents.** On a client's 💬 Texts tab, **📘 Text the handbook** and **📲 Text the intake form**
+  send the document from the CMS. The intake button makes a link if there isn't a live one: it works for 7 days
+  and asks for the date of birth when one is on file. The intake form window (📲 Intake form by link) has
+  **📤 Text it from the CMS** as well. These buttons work whenever Twilio is linked or two-way texts are on.
+  They no longer need "automatic handbook texts" switched on, which was why the intake form couldn't be texted.
+- **Time.** For every text the service sends (handbook, intake form or a worker's message), it logs **15 minutes**
+  on the client's file: activity "Text Message", by the worker who sent it, dated the day it was sent
+  (`timelogs/sms-<text id>`, written once). Texts that are not sent log nothing. The time is not tied to a
+  program, so it counts toward SEWB episodes of care like any other contact.
+- **Receipt.** Handbook and intake texts end "Reply YES when you get it." When the client replies YES (or "Y",
+  "got it", "received", "ok"…), the service marks their latest unconfirmed handbook or intake text from the
+  last 30 days as received (`ackAt`). The CMS shows **✅ Client confirmed receipt** with the date, and the audit
+  log records it. An intake form sent back is also proof that it arrived.
+
 ### Cost and privacy
 * **Twilio prices** are in US dollars. Check them at twilio.com → Pricing → SMS → Australia before
   you start. When this was written, an Australian mobile number cost about US$6.50 a month, an
