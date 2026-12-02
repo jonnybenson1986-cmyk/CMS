@@ -38,10 +38,15 @@ test('anonymous / unknown account → not sent', async () => {
   assert.equal((await lib.processRequest({ kind: 'handbook', clientId: 'c1', requestedBy: 'anon' }, d)).status, 'skipped');
   assert.equal(d.sent.length, 0);
 });
-test('no consent to texts → not sent', async () => {
-  const d = deps({ getClient: async () => ({ fullName: 'A B', phone: '0491570156', ifSafeContact: 'No' }) });
+test('v135: "Safe to leave calls/texts?" is not checked — No or unanswered is texted; STOP still blocks', async () => {
+  for (const safe of ['No', '', undefined]) {
+    const d = deps({ getClient: async () => ({ fullName: 'A B', phone: '0491570156', ifSafeContact: safe }) });
+    const r = await lib.processRequest({ kind: 'handbook', clientId: 'c1', requestedBy: 'u1' }, d);
+    assert.equal(r.status, 'sent', String(safe)); assert.equal(d.sent.length, 1);
+  }
+  const d = deps({ getClient: async () => ({ fullName: 'A B', phone: '0491570156', ifSafeContact: 'No' }), isOptedOut: async () => true });
   const r = await lib.processRequest({ kind: 'handbook', clientId: 'c1', requestedBy: 'u1' }, d);
-  assert.equal(r.status, 'skipped'); assert.match(r.reason, /not agreed to texts/); assert.equal(d.sent.length, 0);
+  assert.equal(r.status, 'skipped'); assert.match(r.reason, /replied STOP/); assert.equal(d.sent.length, 0);
 });
 test('landline → not sent', async () => {
   const d = deps({ getClient: async () => ({ fullName: 'A B', phone: '03 5561 0000', ifSafeContact: 'Yes' }) });
@@ -167,14 +172,14 @@ test('a worker\'s message: sent to the number on file, words tidied, typographic
   assert.equal(r.message, sent[0].body);
   assert.equal(r.parts, 1);
 });
-test('a worker\'s message: empty or too long is not sent; consent and the staff check still apply', async () => {
+test('a worker\'s message: empty or too long is not sent; the staff check still applies', async () => {
   let d = deps(), sent = d.sent;
   assert.match((await lib.processRequest({ kind: 'message', clientId: 'c1', requestedBy: 'u1', body: '   ' }, d)).reason, /empty/);
   assert.match((await lib.processRequest({ kind: 'message', clientId: 'c1', requestedBy: 'u1', body: 'x'.repeat(641) }, d)).reason, /too long/);
   assert.match((await lib.processRequest({ kind: 'message', clientId: 'c1', requestedBy: 'u1', body: '\u{1F600}'.repeat(140) }, d)).reason, /too long/);  // emoji → UCS-2 → 5 SMS
   assert.equal(sent.length, 0);
   d = deps({ getClient: async () => ({ fullName: 'X Y', phone: '0491570156', ifSafeContact: 'No' }) }); sent = d.sent;
-  assert.match((await lib.processRequest({ kind: 'message', clientId: 'c1', requestedBy: 'u1', body: 'Hi' }, d)).reason, /not agreed to texts/);
+  assert.equal((await lib.processRequest({ kind: 'message', clientId: 'c1', requestedBy: 'u1', body: 'Hi' }, d)).status, 'sent');   // v135: no consent check
   d = deps({ getRequesterEmail: async () => 'stranger@example.com' }); sent = d.sent;
   assert.match((await lib.processRequest({ kind: 'message', clientId: 'c1', requestedBy: 'u1', body: 'Hi' }, d)).reason, /staff directory/);
   assert.equal(sent.length, 0);

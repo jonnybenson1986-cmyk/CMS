@@ -163,7 +163,8 @@ async function processRequest(req, deps) {
   if (!email || !staff.has(email)) return out('skipped', 'Requested by an account that is not in the staff directory');
   const client = await deps.getClient(req.clientId);
   if (!client) return out('skipped', 'Client file not found');
-  if (client.ifSafeContact !== 'Yes') return out('skipped', 'Client has not agreed to texts ("Safe to leave calls/texts?" is not Yes)');
+  // v135: every client with a mobile can be texted (the organisation sends only non-sensitive
+  // information). "Safe to leave calls/texts?" is no longer checked; a STOP reply still is.
   const mobile = auMobile(client.phone);
   if (!mobile) return out('skipped', 'No Australian mobile number on the client file');
   if (deps.isOptedOut && await deps.isOptedOut(mobile)) return out('skipped', 'The client replied STOP - texts to this number are switched off until they reply START', { to: maskPhone(mobile) });

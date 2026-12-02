@@ -58,6 +58,6 @@ const SEED=new Function('w',`
   ok('D10 every text sent logs 15 minutes (intake + handbook = 30 min, two entries)', await p.evaluate(()=>{ const t=timeLogs.filter(t=>t.clientId==='a'); return t.length===2 && t.reduce((a,x)=>a+x.minutes,0)===30; }));
   // A client who hasn't agreed to texts: the buttons are off
   await p.evaluate(()=>{ closeModal(); openClientProfile('b'); switchProfileTab('texts','b'); }); await W(400);
-  ok('D11 no texting for a client whose "Safe to leave calls/texts?" is not Yes', await p.evaluate(()=>{ const a=document.getElementById('tx-intake'), b=document.getElementById('tx-handbook'); return !a || (a.disabled && b.disabled); }));
+  ok('D11 v135: a client whose "Safe to leave calls/texts?" is No can be texted the documents too', await p.evaluate(()=>{ const a=document.getElementById('tx-intake'), b=document.getElementById('tx-handbook'); return !!a && !a.disabled && !b.disabled; }));
   await done('DOCUMENTS BY TEXT: INTAKE FORM, 15 MIN LOGGED, REPLY YES RECEIPT');
 })().catch(e=>{ console.error(e); process.exit(1); });

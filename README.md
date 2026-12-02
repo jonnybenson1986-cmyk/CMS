@@ -518,7 +518,7 @@ tracked delete and is audited.
 
 **SEWB Participant Handbook.** `site/handbook/SEWB-Participant-Handbook.pdf` is a
 public document served with the app. When an intake is saved with a mobile
-number and "Safe to leave calls/texts?" is Yes, the worker is offered a
+number, the worker is offered a
 ready-written text with a link to it (a text can't carry the PDF itself). It
 is sent from the worker's own phone — the CMS has no SMS gateway — and each
 send is recorded on the file and audited, with the number masked. It also

@@ -70,7 +70,7 @@ const SEED=new Function('w',`
   ok('T17 …and comes back when they reply START', await p.evaluate(()=>!!document.getElementById('tx-body')));
   // other reasons
   const reason=id=>p.evaluate(id=>{ openClientProfile(id,'texts'); const b=document.getElementById('tx-blocked'); return b?b.innerText:''; },id);
-  ok('T18 no consent to texts → the reason is shown, no message box', /not said it is safe to leave texts/.test(await reason('b')));
+  ok('T18 v135: "Safe to leave calls/texts?" = No no longer blocks texts — the message box is there', (await reason('b'))==='');
   ok('T19 no Australian mobile (a landline) → the reason is shown', /no Australian mobile/.test(await reason('c')));
   await p.evaluate(()=>{ smsConfig=Object.assign({},smsConfig,{twoWay:false}); });
   ok('T20 two-way texts switched off → it says the System Manager turns them on', /not switched on yet.*System Manager/.test(await reason('a')));
