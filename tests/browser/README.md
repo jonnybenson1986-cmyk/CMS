@@ -27,6 +27,7 @@ node tests/browser/kpitotal.cjs        # Annual KPI: total of completed episodes
 node tests/browser/eocall.cjs          # every program counts toward SEWB episodes of care, from 1 July 2026; KPI is SEWB alone
 node tests/browser/textdocs.cjs        # documents by text: intake form from the Texts tab, 15 min logged per text, reply-YES receipt
 node tests/browser/broadcast.cjs       # Settings → Text all clients: who gets it, {name}, attached file link, rounds, no time logged
+node tests/browser/addresslist.cjs     # Settings → Client names & addresses: filters, view, print, CSV, audit
 node tests/browser/cmsemail.cjs        # handbook / intake / consent / feedback emails sent from the CMS with the time logged
 node tests/browser/twiliolink.cjs      # Settings → Link Twilio: the login goes once to the text service, never shown or kept
 node tests/browser/coreplus.cjs        # CorePlus import: month- or day-first dates (worked out per file), time, case notes, SEWB episodes

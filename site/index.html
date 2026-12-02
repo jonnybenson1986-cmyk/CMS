@@ -1381,7 +1381,7 @@ function saveWorkersList() { DB.save('workersList', workersList); FSYNC.pushWork
 let referrals = DB.load('referrals', []);
 // Shown under Sign Out so anyone can check which build they are running.
 // Bump together with CACHE_NAME in service-worker.js on every release.
-const APP_VERSION = 'v135';
+const APP_VERSION = 'v136';
 function saveReferrals() { DB.save('referrals', referrals); FSYNC.pushReferrals(); }
 let timeLogs = DB.load('timelogs', []);
 let fphoApplications = DB.load('fphoApplications', []);
@@ -12517,6 +12517,80 @@ function exportAuditLog() {
   audit('Exported audit log', `${auditLog.length} entries`);
 }
 
+// ============================================================
+// 🏠 CLIENT NAMES & ADDRESSES (Settings, System Manager). Every client's name and address, open and/or
+// closed, to view, print or download as a spreadsheet (CSV). Each view, print and download is audited.
+// ============================================================
+let _alStatus = 'all', _alOnlyWith = true, _alSearch = '';
+// The address on the file: the address line, plus suburb and postcode when they're kept separately
+// and aren't already in it.
+function clientAddressText(c) {
+  const a = String(c.address || '').trim(), extra = [c.suburb, c.postcode].map(x => String(x || '').trim()).filter(x => x && !a.toLowerCase().includes(x.toLowerCase()));
+  return [a, ...extra].filter(Boolean).join(', ');
+}
+function addressListRows() {
+  const q = _alSearch.trim().toLowerCase();
+  return visibleClients(clients).filter(c => c && !c._demo && !c._deleted && c.fullName)
+    .filter(c => _alStatus === 'all' || (_alStatus === 'open' ? (c.status || 'active') === 'active' : (c.status || 'active') !== 'active'))
+    .map(c => ({ c, addr: clientAddressText(c), open: (c.status || 'active') === 'active' }))
+    .filter(r => !_alOnlyWith || r.addr)
+    .filter(r => !q || r.c.fullName.toLowerCase().includes(q) || r.addr.toLowerCase().includes(q))
+    .sort((a, b) => a.c.fullName.localeCompare(b.c.fullName));
+}
+function _alLabel() { return (_alStatus === 'all' ? 'Open and closed' : _alStatus === 'open' ? 'Open' : 'Closed') + ' clients' + (_alOnlyWith ? ' with an address' : ''); }
+function addressListCardHTML() {
+  return `<div class="card" id="al-card" style="border-left:4px solid #0f766e">${addressListInnerHTML()}</div>`;
+}
+function addressListInnerHTML() {
+  const all = visibleClients(clients).filter(c => c && !c._demo && !c._deleted && c.fullName), rows = addressListRows();
+  const withAddr = all.filter(c => clientAddressText(c)).length;
+  return `<div class="card-header"><div class="card-title">🏠 Client names &amp; addresses</div></div>
+    <p style="font-size:13px;margin:0 0 10px">Every client’s name and address, to view, print or download as a spreadsheet. <strong>${withAddr}</strong> of ${all.length} clients have an address on file.</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <select id="al-status" onchange="_alStatus=this.value;addressListRefresh()" aria-label="Which clients">
+        <option value="all" ${_alStatus === 'all' ? 'selected' : ''}>Open and closed</option>
+        <option value="open" ${_alStatus === 'open' ? 'selected' : ''}>Open only</option>
+        <option value="closed" ${_alStatus === 'closed' ? 'selected' : ''}>Closed only</option></select>
+      <label style="display:flex;gap:6px;align-items:center;font-size:13px;font-weight:400"><input type="checkbox" id="al-only" ${_alOnlyWith ? 'checked' : ''} onchange="_alOnlyWith=this.checked;addressListRefresh()"> Only clients with an address</label>
+      <input id="al-search" placeholder="Search name or address…" value="${sanitize(_alSearch)}" oninput="_alSearch=this.value;addressListRefresh(true)" style="flex:1;min-width:180px">
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <span id="al-count" style="font-size:13px"><strong>${rows.length}</strong> client${rows.length === 1 ? '' : 's'}</span>
+      <button class="btn btn-primary btn-sm" id="al-view" onclick="addressListView()">👁️ View list</button>
+      <button class="btn btn-outline btn-sm" id="al-print" onclick="addressListPrint()">🖨️ Print</button>
+      <button class="btn btn-outline btn-sm" id="al-csv" onclick="addressListCSV()">⬇️ Download spreadsheet (CSV)</button>
+    </div>
+    <p style="font-size:11px;color:#b45309;margin:10px 0 0">This is confidential client information. Viewing, printing and downloading are recorded in the audit log. Store a downloaded file securely and delete it when you’re done.</p>`;
+}
+function addressListRefresh(keepFocus) {
+  if (keepFocus) { const n = document.getElementById('al-count'), r = addressListRows(); if (n) n.innerHTML = `<strong>${r.length}</strong> client${r.length === 1 ? '' : 's'}`; return; }
+  const el = document.getElementById('al-card'); if (el) el.innerHTML = addressListInnerHTML();
+}
+function _alTableHTML(rows) {
+  return `<table class="table" style="width:100%;font-size:13px"><tr><th>#</th><th>Name</th><th>Address</th><th>File</th></tr>
+    ${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${sanitize(r.c.fullName)}</td><td>${r.addr ? sanitize(r.addr) : '<span style="color:var(--muted,#6b7280)">No address on file</span>'}</td><td>${r.open ? 'Open' : 'Closed'}</td></tr>`).join('') || '<tr><td colspan="4">No clients match</td></tr>'}</table>`;
+}
+function addressListView() {
+  const rows = addressListRows();
+  audit('Viewed client names & addresses', `${rows.length} clients — ${_alLabel()}`);
+  showModal('🏠 Client names & addresses', `<p style="font-size:13px">${sanitize(_alLabel())}: <strong>${rows.length}</strong></p>${_alTableHTML(rows)}`, null, '820px');
+}
+function addressListPrint() {
+  const rows = addressListRows();
+  audit('Printed client names & addresses', `${rows.length} clients — ${_alLabel()}`);
+  openReport(reportHeader('Client Names & Addresses', `${_alLabel()} · ${rows.length} clients`) + _alTableHTML(rows));
+}
+function addressListCSV() {
+  const rows = addressListRows();
+  const cell = v => { let x = (v == null ? '' : v).toString(); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; };
+  const out = [['Name', 'Address', 'Suburb', 'Postcode', 'File']].concat(rows.map(r => [r.c.fullName, String(r.c.address || '').trim(), r.c.suburb || '', r.c.postcode || '', r.open ? 'Open' : 'Closed']));
+  const csv = '\ufeff' + out.map(r => r.map(cell).join(',')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `client-addresses-${today()}.csv`; document.body.appendChild(a); a.click(); a.remove();
+  audit('Downloaded client names & addresses', `${rows.length} clients — ${_alLabel()}`);
+  showToast(`⬇️ ${rows.length} clients downloaded`);
+}
+
 function renderSettings() {
   return `
   <div class="card">
@@ -12543,6 +12617,7 @@ function renderSettings() {
   ${currentUser?.role==='sysmanager' ? twilioLinkCardHTML() : ''}
   ${currentUser?.role==='sysmanager' ? smsSettingsCardHTML() : ''}
   ${currentUser?.role==='sysmanager' ? broadcastCardHTML() : ''}
+  ${currentUser?.role==='sysmanager' ? addressListCardHTML() : ''}
   ${currentUser?.role==='sysmanager' ? removeWorkerCardHTML() : ''}
 
   <!-- STAFF ACCOUNTS CARD -->
