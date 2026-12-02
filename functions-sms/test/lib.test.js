@@ -121,8 +121,10 @@ test('monthly budget: refuses a text that would go over, says so plainly', async
   assert.equal(r.status, 'skipped'); assert.match(r.reason, /Monthly SMS budget of \$10\.00 reached \(\$9\.95 used\)/); assert.equal(d.sent.length, 0);
   const ok = await lib.processRequest({ kind: 'handbook', clientId: 'c1', requestedBy: 'u1' }, deps({ monthSpend: async () => 9.90, monthlyBudget: 10, costPerPart: 0.10 }));
   assert.equal(ok.status, 'sent'); assert.equal(ok.parts, 1); assert.equal(ok.cost, 0.1);
-  const def = await lib.processRequest({ kind: 'handbook', clientId: 'c1', requestedBy: 'u1' }, deps({ monthSpend: async () => 9.95 }));
-  assert.equal(def.status, 'skipped', 'defaults to a $10 budget');
+  const def = await lib.processRequest({ kind: 'handbook', clientId: 'c1', requestedBy: 'u1' }, deps({ monthSpend: async () => 49.95 }));
+  assert.equal(def.status, 'skipped', 'defaults to a $50 budget');
+  const under = await lib.processRequest({ kind: 'handbook', clientId: 'c1', requestedBy: 'u1' }, deps({ monthSpend: async () => 10 }));
+  assert.equal(under.status, 'sent', '$10 spent is well under the $50 default');
 });
 test('budget month is Melbourne time', () => {
   assert.equal(lib.budgetMonth(new Date('2026-10-31T14:30:00Z')), '2026-11');   // 1:30am 1 Nov in Melbourne

@@ -1,7 +1,7 @@
 # Texts (handbook, intake links, two-way texts with clients) — setup guide
 
 > **Easiest route:** DEPLOY-FIREBASE.md — GitHub publishes the rules and the
-> text service for you, with the $10/month budget built in. The manual steps
+> text service for you, with the $50/month budget built in. The manual steps
 > below still work.
 
 The CMS can send the SEWB Participant Handbook text itself, from Firebase,
@@ -29,7 +29,7 @@ wording — the Firestore rules and the function enforce that.
 
 * **Cost:** ClickSend is about 7.2c per SMS + GST + a carrier fee (smallest
   tier, checked October 2026) — allow **10c**. Every text is written to fit in
-  **one SMS**. The service stops itself at **$10 a month** (SMS_MONTHLY_BUDGET)
+  **one SMS**. The service stops itself at **$50 a month** (SMS_MONTHLY_BUDGET)
   and hands texts to workers' phones until the 1st. Firebase's Blaze plan is
   pay-as-you-go; this function's own usage is free at our size. Details and
   the three budget layers: DEPLOY-FIREBASE.md, section 2.
@@ -83,7 +83,7 @@ SMS_PROVIDER=clicksend
 SMS_FROM=<your sender number or registered name>
 HANDBOOK_URL=https://<your-cms-address>/hb
 APP_URL=https://<your-cms-address>
-SMS_MONTHLY_BUDGET=10
+SMS_MONTHLY_BUDGET=50
 SMS_COST_PER_PART=0.10
 ```
 `HANDBOOK_URL` is the short link to the handbook (`/hb`, set up in
@@ -178,7 +178,7 @@ managers and supervisors, who put it on the right file or dismiss it.
   goes on its own line at the end of every text. An ordinary SMS can't carry a file. **Anyone with the link can
   open the file**, so attach only things meant for everyone. The link makes each text about 2 SMS.
 - **Limits:** at most 150 texts go each hour (the service's cap), so a big send goes in rounds. The card shows
-  progress and a **Continue** button. The monthly budget (`SMS_MONTHLY_BUDGET`, default $10) also applies. The
+  progress and a **Continue** button. The monthly budget (`SMS_MONTHLY_BUDGET`, default $50) also applies. The
   card estimates the cost and warns when the budget won't cover it. Raise the budget (repository variable
   `SMS_MONTHLY_BUDGET`) and deploy the text service again before a large send.
 - **No time logged:** these texts don't log 15 minutes on the file. A notice to everyone isn't work with the
@@ -191,7 +191,7 @@ managers and supervisors, who put it on the right file or dismiss it.
   outgoing SMS about US$0.05 per part, and incoming texts a small charge each. Twilio adds GST for
   Australian accounts.
 * **Budget:** workers' texts count towards the same **monthly budget** as the handbook texts. The
-  default is $10, which is about 100 texts. Raise `SMS_MONTHLY_BUDGET` (for example to `50`) before
+  default is $50 (since v137; it was $10), about 500 one-SMS texts. Raise `SMS_MONTHLY_BUDGET` further before
   turning two-way texts on. Incoming texts are not counted in the budget, so watch Twilio's own
   usage page too.
 * **Privacy:** Twilio is a US company. The client's mobile number, first name and **the words of

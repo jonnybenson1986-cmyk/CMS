@@ -356,7 +356,7 @@ or the **✍️ Consent forms** section of the file.
   merged to main**. Run it by hand to also deploy the SMS text service. Set-up,
   costs and go-live checklist: **docs/DEPLOY-FIREBASE.md**.
 * Texts are plain characters within 160 = **one SMS** each (`/hb` and `/i` short
-  links in netlify.toml). The text service stops at **$10 a month**
+  links in netlify.toml). The text service stops at **$50 a month**
   (`SMS_MONTHLY_BUDGET`) and hands texts to workers' phones until the 1st;
   Settings → Automatic texts shows the month's spend.
 * **💬 Two-way texts (Twilio)** — a **Texts** section on every client file: workers

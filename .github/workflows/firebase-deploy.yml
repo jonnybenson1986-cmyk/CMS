@@ -129,11 +129,11 @@ jobs:
             echo "APP_URL=$APP_URL"
             echo "SMS_PROVIDER=${SMS_PROVIDER:-clicksend}"
             echo "SMS_FROM=$SMS_FROM"
-            echo "SMS_MONTHLY_BUDGET=${SMS_MONTHLY_BUDGET:-10}"
+            echo "SMS_MONTHLY_BUDGET=${SMS_MONTHLY_BUDGET:-50}"
             echo "SMS_COST_PER_PART=${SMS_COST_PER_PART:-0.10}"
             echo "SMS_WEBHOOK_URL=$SMS_WEBHOOK_URL"
           } > "functions-sms/.env.$FIREBASE_PROJECT"
-          echo "Monthly SMS budget: \$${SMS_MONTHLY_BUDGET:-10} at \$${SMS_COST_PER_PART:-0.10} per SMS"
+          echo "Monthly SMS budget: \$${SMS_MONTHLY_BUDGET:-50} at \$${SMS_COST_PER_PART:-0.10} per SMS"
       - name: SMS provider login (stored in Google Secret Manager, never in the code)
         if: github.event_name == 'workflow_dispatch' && inputs.deploy_sms_function
         env:

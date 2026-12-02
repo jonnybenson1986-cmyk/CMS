@@ -34,7 +34,7 @@ const HANDBOOK_URL = defineString('HANDBOOK_URL');  // short link: https://<your
 const APP_URL = defineString('APP_URL', { default: '' });   // https://<your-cms-site> — intake links are APP_URL/i#<link>
 // Spending cap: once this month's texts reach the budget, automatic texts stop
 // until the 1st (Melbourne time) and the CMS hands them to the worker's phone.
-const SMS_MONTHLY_BUDGET = defineString('SMS_MONTHLY_BUDGET', { default: '10' });    // AUD
+const SMS_MONTHLY_BUDGET = defineString('SMS_MONTHLY_BUDGET', { default: '50' });    // AUD
 const SMS_COST_PER_PART = defineString('SMS_COST_PER_PART', { default: '0.10' });    // AUD per SMS, incl. GST + carrier fee
 const SMS_FROM = defineString('SMS_FROM', { default: '' });   // sender number or registered sender name (not needed once Twilio is linked in the CMS)
 const SMS_USERNAME = defineSecret('SMS_USERNAME');
