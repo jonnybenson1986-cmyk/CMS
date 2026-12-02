@@ -1274,13 +1274,14 @@ const FSYNC = (() => {
   }
   async function updateIdea(id, patch) { if(!db) throw new Error('Not connected to the cloud'); await col('ideas').doc(id).update(patch); }
   // kind 'message' = a worker's two-way text: only its words go with it (never a number).
-  async function queueSms(clientId, kind, linkId, body) {
+  async function queueSms(clientId, kind, linkId, body, broadcastId) {
     if(!db) throw new Error('Not connected to the cloud');
     const u = firebase.auth().currentUser; if(!u) throw new Error('Not signed in');
     const req = { kind: kind==='intake' ? 'intake' : kind==='message' ? 'message' : 'handbook', clientId:String(clientId), requestedBy:u.uid,
       requestedByName:(typeof currentUser!=='undefined'&&currentUser&&currentUser.name)||'', requestedAt:new Date().toISOString() };
     if (req.kind==='intake') req.linkId = String(linkId||'');
     if (req.kind==='message') req.body = String(body||'');
+    if (req.kind==='message' && broadcastId) req.broadcastId = String(broadcastId);
     const ref = await col('smsOutbox').add(req);
     return ref.id;
   }
@@ -1380,7 +1381,7 @@ function saveWorkersList() { DB.save('workersList', workersList); FSYNC.pushWork
 let referrals = DB.load('referrals', []);
 // Shown under Sign Out so anyone can check which build they are running.
 // Bump together with CACHE_NAME in service-worker.js on every release.
-const APP_VERSION = 'v133';
+const APP_VERSION = 'v134';
 function saveReferrals() { DB.save('referrals', referrals); FSYNC.pushReferrals(); }
 let timeLogs = DB.load('timelogs', []);
 let fphoApplications = DB.load('fphoApplications', []);
@@ -4112,6 +4113,7 @@ function _smsRefresh() {
   }
   if (currentPage === 'reports' && _hbOpen) renderHandbookSendout();
   if (document.getElementById('if-body') && typeof _ifOpenClient !== 'undefined' && _ifOpenClient) _ifRefreshModal(_ifOpenClient);
+  if (currentPage === 'settings') { try { const bp = document.getElementById('bc-progress'), bs = broadcastState(); if (bp && bs) bp.outerHTML = broadcastProgressHTML(bs); } catch (_) {} }
   if (currentPage === 'settings') { const el = document.getElementById('sms-settings-status'); if (el) el.innerHTML = smsSettingsStatusHTML(); const u = document.getElementById('sms-usage'); if (u) u.innerHTML = smsUsageHTML(); }
 }
 function handbookStatus(c) {
@@ -12542,6 +12544,7 @@ function renderSettings() {
 
   ${currentUser?.role==='sysmanager' ? twilioLinkCardHTML() : ''}
   ${currentUser?.role==='sysmanager' ? smsSettingsCardHTML() : ''}
+  ${currentUser?.role==='sysmanager' ? broadcastCardHTML() : ''}
   ${currentUser?.role==='sysmanager' ? removeWorkerCardHTML() : ''}
 
   <!-- STAFF ACCOUNTS CARD -->
@@ -15349,10 +15352,10 @@ function _textBubbleHTML(x) {
     return `<div class="tx-msg tx-in" data-id="${sanitize(m.id)}"><div class="tx-bubble">${sanitize(m.body || '') || '<em>(no words)</em>'}${m.numMedia ? `<div class="tx-note">📎 ${m.numMedia} picture${m.numMedia === 1 ? '' : 's'} sent — see it in Twilio</div>` : ''}</div>
       <div class="tx-meta">${time}<span>from ${sanitize(m.from || '')}</span>${m.optOut === 'stop' ? '<span class="tx-flag">Replied STOP — texts switched off</span>' : m.optOut === 'start' ? '<span class="tx-flag">Replied START — texts back on</span>' : m.ackFor ? `<span style="color:#15803d;font-weight:600">✅ Confirms receipt of the ${m.ackKind === 'intake' ? 'intake form' : 'handbook'}</span>` : ''}${m.status === 'new' ? '<span class="tx-new">New</span>' : m.readBy ? `<span>Seen by ${sanitize(m.readBy)}</span>` : ''}${m.matchedBy === 'manual' && m.assignedBy ? `<span>Put on this file by ${sanitize(m.assignedBy)}</span>` : ''}</div></div>`;
   }
-  const o = x.o, label = o.kind === 'handbook' ? '📘 Participant Handbook' : o.kind === 'intake' ? '📲 Intake form link' : '';
+  const o = x.o, label = o.kind === 'handbook' ? '📘 Participant Handbook' : o.kind === 'intake' ? '📲 Intake form link' : o.broadcastId ? '📣 Text to all clients' : '';
   const words = o.message || o.body || '';
   const st = smsPending(o) ? (smsStuck(o) ? '<span class="tx-flag">⚠️ Still waiting — the text service may not be running</span>' : '<span>Sending…</span>')
-    : o.status === 'sent' ? `<span>✓ Sent${o.to ? ' to ' + sanitize(o.to) : ''}</span><span>⏱️ ${TEXT_LOG_MINUTES} min logged</span>${textAckHTML(o)}` : `<span class="tx-flag">✗ Not sent — ${sanitize(o.reason || o.status || '')}</span>`;
+    : o.status === 'sent' ? `<span>✓ Sent${o.to ? ' to ' + sanitize(o.to) : ''}</span>${o.broadcastId ? '' : `<span>⏱️ ${TEXT_LOG_MINUTES} min logged</span>`}${textAckHTML(o)}` : `<span class="tx-flag">✗ Not sent — ${sanitize(o.reason || o.status || '')}</span>`;
   return `<div class="tx-msg tx-out${o.status === 'sent' ? '' : smsPending(o) ? ' tx-wait' : ' tx-fail'}" data-id="${sanitize(o.id)}"><div class="tx-bubble">${label ? `<div class="tx-note">${label}</div>` : ''}${sanitize(words)}</div>
     <div class="tx-meta">${time}${o.requestedByName ? `<span>${sanitize(o.requestedByName)}</span>` : ''}${st}</div></div>`;
 }
@@ -15531,6 +15534,188 @@ function _textsRefresh() {
 
 // ---- SMS spend this month (written by the SMS Cloud Function) ----
 let smsUsageMonth = DB.load('smsUsageMonth', null);
+// ============================================================
+// 📣 TEXT ALL CLIENTS (Settings, System Manager). One text to every client, open and closed, with a
+// mobile on file. The text service still checks each one: "Safe to leave calls/texts?" must be Yes and
+// they mustn't have replied STOP, so those clients are left out here too and the counts say so.
+// {name} becomes each client's first name. At most HOURLY_LIMIT go each hour (the service's cap), so a
+// big send goes in rounds: "Continue" sends the next round. These texts log no time on the file.
+// ============================================================
+const BROADCAST_HOURLY_LIMIT = 150;          // functions-sms HOURLY_CAP
+const _bcDefault = () => `Hi {name}, \n\n- ${(typeof WG_TEAMS !== 'undefined' && WG_TEAMS.name) ? WG_TEAMS.name(ACTIVE_TEAM) : 'Worn Gundidj'}`;
+let _bcDraft = null;
+// An attached file (a flyer, notice, form): uploaded to the team's Cloud Storage, and its link goes at the
+// end of every text — an ordinary SMS can't carry a file. Anyone with the link can open it.
+let _bcFile = null;                            // the file attached to the text being written
+const BROADCAST_FILE_MAX = 10 * 1024 * 1024;
+const BROADCAST_FILE_TYPES = /^(image\/(png|jpe?g|gif|webp|heic|heif)|application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|presentationml\.presentation|spreadsheetml\.sheet)|text\/plain)$/i;
+function broadcastState() { return DB.load('smsBroadcast', null); }
+function broadcastFile() { return _bcFile || null; }
+function broadcastBody(template, c, file) {
+  const words = String(template || '').replace(/\{name\}/gi, clientGivenName(c) || 'there');
+  return textNormalise(file && file.url ? words.replace(/\s+$/, '') + '\n' + file.url : words);
+}
+// Every client with a phone number, open and closed, and whether a text can go to them.
+function broadcastAudience() {
+  const rows = (clients || []).filter(c => c && !c._demo && !c._deleted && String(c.phone || '').trim()).map(c => {
+    const mob = auMobile(c.phone);
+    const why = !mob ? 'Not a mobile number' : c.ifSafeContact !== 'Yes' ? 'Hasn’t agreed to texts' : textOptedOut(c) ? 'Replied STOP' : '';
+    return { c, mob, why };
+  });
+  return { rows, ok: rows.filter(r => !r.why), open: rows.filter(r => !r.why && (r.c.status || 'active') === 'active').length,
+    closed: rows.filter(r => !r.why && (r.c.status || 'active') !== 'active').length };
+}
+// Latest request per client for this broadcast.
+function broadcastRequests(id) {
+  const by = new Map();
+  (smsOutbox || []).filter(o => o.broadcastId === id).sort((a, b) => String(a.requestedAt).localeCompare(String(b.requestedAt))).forEach(o => by.set(o.clientId, o));
+  return by;
+}
+// Clients this broadcast still has to go to: never asked, or not sent because of the hourly limit,
+// the monthly budget or a provider error (those can be tried again).
+function broadcastRemaining(id) {
+  const req = broadcastRequests(id);
+  return broadcastAudience().ok.filter(r => { const o = req.get(r.c.id); return !o || o.status === 'failed' || (o.status === 'skipped' && /budget/i.test(o.reason || '')); });
+}
+function broadcastAllowance() {
+  const hourAgo = Date.now() - 3600e3;
+  const used = (smsOutbox || []).filter(o => (o.sentAt && Date.parse(o.sentAt) >= hourAgo) || (smsPending(o) && !smsStuck(o))).length;
+  return Math.max(0, BROADCAST_HOURLY_LIMIT - used);
+}
+function broadcastCardHTML() {
+  return `<div class="card" id="bc-card" style="border-left:4px solid #7c3aed">${broadcastInnerHTML()}</div>`;
+}
+function broadcastInnerHTML() {
+  const ready = smsServiceOn(), aud = broadcastAudience(), st = broadcastState();
+  const left = aud.rows.filter(r => r.why), reasons = {}; left.forEach(r => { reasons[r.why] = (reasons[r.why] || 0) + 1; });
+  const tpl = _bcDraft != null ? _bcDraft : (st && st.template) || _bcDefault();
+  const file = broadcastFile(), bodies = aud.ok.map(r => broadcastBody(tpl, r.c, file)), longest = bodies.reduce((a, b) => b.length > a.length ? b : a, broadcastBody(tpl, {}, file));
+  const parts = longest ? textParts(longest) : 0, over = longest.length > TEXT_MAX_CHARS || parts > TEXT_MAX_PARTS;
+  const u = smsUsageMonth && smsUsageMonth.month === smsBudgetMonth() ? smsUsageMonth : null;
+  const price = Number(u && u.costPerPart) || 0.10, budget = Number(u && u.budget) || 10, spent = Number(u && u.cost) || 0;
+  const smsTotal = bodies.reduce((a, b) => a + textParts(b), 0), cost = smsTotal * price, room = Math.max(0, budget - spent);
+  const prog = st ? broadcastProgressHTML(st) : '';
+  return `<div class="card-header"><div class="card-title">📣 Text all clients</div></div>
+    <p style="font-size:13px;margin:0 0 10px">Send one text to <strong>every client with a mobile number on file — open and closed</strong>. Each client gets their own copy from the organisation’s number, and replies come back to their 💬 Texts tab. Use it for things everyone needs to know: closures, events, a new phone number.</p>
+    ${ready ? '' : '<div class="alert alert-warning" style="font-size:12px">The text service isn’t set up — link Twilio above first.</div>'}
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <div class="stat-card" style="flex:1;min-width:130px"><div class="label">Will get the text</div><div class="value" id="bc-count" style="font-size:22px;color:var(--primary)">${aud.ok.length}</div><div class="sub">${aud.open} open · ${aud.closed} closed</div></div>
+      <div class="stat-card" style="flex:1;min-width:130px"><div class="label">Have a phone number</div><div class="value" style="font-size:22px">${aud.rows.length}</div><div class="sub">open and closed</div></div>
+      <div class="stat-card" style="flex:2;min-width:200px"><div class="label">Left out</div><div class="value" style="font-size:22px;color:#b45309">${left.length}</div><div class="sub" id="bc-left">${Object.entries(reasons).map(([k, v]) => `${sanitize(k)}: ${v}`).join(' · ') || 'nobody'}</div></div>
+    </div>
+    <p style="font-size:11px;color:var(--muted);margin:-4px 0 10px">Clients who haven’t said it’s safe to text them (“Safe to leave calls/texts?” on the intake) or who replied STOP are never texted — the text service checks this for every client.</p>
+    <label for="bc-body" style="font-size:12px;font-weight:600">Message <span style="font-weight:400;color:var(--muted)">— <code>{name}</code> becomes each client’s first name</span></label>
+    <textarea id="bc-body" rows="4" onpaste="broadcastPaste(event)" maxlength="${TEXT_MAX_CHARS + 60}" style="width:100%;margin-top:4px;font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card,#fff);color:var(--text);box-sizing:border-box" oninput="broadcastInput(this)">${sanitize(tpl)}</textarea>
+    <div id="bc-meta" style="font-size:12px;color:${over ? 'var(--danger)' : 'var(--muted)'};margin-top:4px">${longest.length}/${TEXT_MAX_CHARS} characters (longest copy) · ${parts} SMS each${over ? ` — too long (at most ${TEXT_MAX_PARTS} SMS)` : ''} · ${aud.ok.length} texts ≈ <strong>$${cost.toFixed(2)}</strong> · this month $${spent.toFixed(2)} of a $${budget.toFixed(2)} budget used${cost > room + 1e-9 ? ` — <strong style="color:#b45309">only about ${Math.floor(room / (price * Math.max(1, parts)))} will go before the budget runs out</strong> (raise SMS_MONTHLY_BUDGET and deploy the text service again)` : ''}</div>
+    ${broadcastFileHTML(file)}
+    ${aud.ok.length > BROADCAST_HOURLY_LIMIT ? `<div style="font-size:12px;color:var(--muted);margin-top:4px">At most ${BROADCAST_HOURLY_LIMIT} texts go each hour, so this goes in ${Math.ceil(aud.ok.length / BROADCAST_HOURLY_LIMIT)} rounds — press Continue after each hour.</div>` : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="btn btn-primary" id="bc-send" ${ready && aud.ok.length && !over ? '' : 'disabled'} onclick="broadcastSend()">📤 Send to ${aud.ok.length} client${aud.ok.length === 1 ? '' : 's'}</button>
+      <button class="btn btn-outline" onclick="broadcastList()">👥 See who gets it</button>
+    </div>
+    ${prog}`;
+}
+function broadcastProgressHTML(st) {
+  const req = broadcastRequests(st.id), all = [...req.values()];
+  const sent = all.filter(o => o.status === 'sent').length, wait = all.filter(o => smsPending(o)).length;
+  const notSent = all.filter(o => o.status === 'failed' || o.status === 'skipped');
+  const remaining = broadcastRemaining(st.id).length, allow = broadcastAllowance();
+  const reasons = {}; notSent.forEach(o => { const k = String(o.reason || o.status).replace(/\s*-.*$/, ''); reasons[k] = (reasons[k] || 0) + 1; });
+  return `<div id="bc-progress" style="margin-top:14px;padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;font-size:13px">
+    <strong>Last send</strong> — ${sanitize(fmtdt(st.createdAt))}${st.by ? ' by ' + sanitize(st.by) : ''}: “${sanitize(String(st.template || '').slice(0, 70))}${String(st.template || '').length > 70 ? '…' : ''}”${st.file ? ` · 📎 ${sanitize(st.file.name || 'file')}` : ''}<br>
+    ✓ Sent <strong>${sent}</strong> · Sending ${wait} · Not sent ${notSent.length}${notSent.length ? ' (' + Object.entries(reasons).map(([k, v]) => `${sanitize(k)}: ${v}`).join('; ') + ')' : ''} · Still to go <strong>${remaining}</strong>
+    ${remaining ? `<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn btn-sm btn-primary" id="bc-continue" ${allow && smsServiceOn() ? '' : 'disabled'} onclick="broadcastContinue()">▶️ Continue — send the next ${Math.min(remaining, allow)}</button>${allow ? '' : '<span style="font-size:12px;color:var(--muted)">The hourly limit is used up — try again in an hour.</span>'}</div>` : ''}
+  </div>`;
+}
+// The "Attach a file" box: choose, drop, or paste (Ctrl+V a picture or file into it or the message box).
+function broadcastFileHTML(file) {
+  return `<div id="bc-file" style="margin-top:10px;border:2px dashed var(--border);border-radius:8px;padding:10px 12px;font-size:13px" tabindex="0"
+      onpaste="broadcastPaste(event)" ondragover="event.preventDefault();this.style.borderColor='#7c3aed'" ondragleave="this.style.borderColor=''"
+      ondrop="event.preventDefault();this.style.borderColor='';broadcastPickFile(event.dataTransfer.files[0])">
+    <div style="font-weight:600;margin-bottom:6px">📎 Attach a file <span style="font-weight:400;color:var(--muted)">(optional — a flyer, notice or form: PDF, picture, Word, Excel or PowerPoint, up to 10 MB)</span></div>
+    ${file ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span id="bc-file-name">📄 <a href="${sanitize(file.url)}" target="_blank" rel="noopener">${sanitize(file.name || 'file')}</a> (${Math.max(1, Math.round((file.size || 0) / 1024))} KB)</span><button class="btn btn-sm btn-outline" onclick="broadcastRemoveFile()">✕ Remove</button></div>
+      <div style="font-size:11px;color:var(--muted);margin-top:4px">A link to the file goes at the end of every text. Clients tap it to open the file.</div>`
+    : `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="btn btn-sm btn-outline" style="margin:0;cursor:pointer">Choose a file<input type="file" id="bc-file-input" style="display:none" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.heic,.doc,.docx,.xlsx,.pptx,.txt,image/*,application/pdf" onchange="broadcastPickFile(this.files[0])"></label>
+      <span style="color:var(--muted);font-size:12px">or drag it here, or paste it (Ctrl+V) into this box or the message</span><span id="bc-file-status" style="font-size:12px"></span></div>`}
+    <div style="font-size:11px;color:#b45309;margin-top:6px">Anyone with the link can open the file. Only attach things meant for everyone — never a client’s personal information.</div>
+  </div>`;
+}
+function broadcastPaste(e) {
+  const items = [...((e.clipboardData && e.clipboardData.items) || [])], it = items.find(i => i.kind === 'file');
+  if (!it) return;                                   // ordinary text: paste as usual
+  e.preventDefault(); broadcastPickFile(it.getAsFile());
+}
+async function broadcastPickFile(f) {
+  if (!f) return;
+  const status = document.getElementById('bc-file-status');
+  const type = f.type || '', name = f.name && f.name !== 'image.png' ? f.name : 'picture-' + new Date().toISOString().slice(0, 10) + (type === 'image/jpeg' ? '.jpg' : '.png');
+  if (!BROADCAST_FILE_TYPES.test(type)) { alert('That kind of file can’t be sent. Use a PDF, a picture, or a Word, Excel or PowerPoint file.'); return; }
+  if (f.size > BROADCAST_FILE_MAX) { alert('That file is over 10 MB. Make it smaller (for example, save the PDF at a lower quality) and try again.'); return; }
+  if (!FSYNC.storageReady()) { alert('Cloud Storage isn’t connected, so the file can’t be uploaded.'); return; }
+  if (status) status.textContent = 'Uploading…';
+  try {
+    const up = await FSYNC.uploadFile('smsFiles', new File([f], name, { type }), pct => { if (status) status.textContent = `Uploading… ${pct}%`; });
+    _bcFile = { name: up.name || name, url: up.url, size: up.size || f.size, type: up.type || type, storagePath: up.storagePath };
+    audit('File attached to a text to all clients', `${_bcFile.name} (${Math.round(_bcFile.size / 1024)} KB)`);
+    const el = document.getElementById('bc-body'); if (el) _bcDraft = el.value;
+    broadcastRefresh();
+  } catch (e) { if (status) status.textContent = ''; alert('The file couldn’t be uploaded: ' + (e.message || e)); }
+}
+function broadcastRemoveFile() { const el = document.getElementById('bc-body'); if (el) _bcDraft = el.value; _bcFile = null; broadcastRefresh(); }
+function broadcastRefresh() { const el = document.getElementById('bc-card'); if (el) el.innerHTML = broadcastInnerHTML(); }
+function broadcastInput(el) {
+  _bcDraft = el.value;
+  const aud = broadcastAudience(), file = broadcastFile(), bodies = aud.ok.map(r => broadcastBody(el.value, r.c, file));
+  const longest = bodies.reduce((a, b) => b.length > a.length ? b : a, broadcastBody(el.value, {}, file)), parts = longest ? textParts(longest) : 0;
+  const over = longest.length > TEXT_MAX_CHARS || parts > TEXT_MAX_PARTS, m = document.getElementById('bc-meta'), b = document.getElementById('bc-send');
+  if (m) { m.style.color = over ? 'var(--danger)' : 'var(--muted)'; m.textContent = `${longest.length}/${TEXT_MAX_CHARS} characters (longest copy) · ${parts} SMS each${over ? ` — too long (at most ${TEXT_MAX_PARTS} SMS)` : ''}`; }
+  if (b) b.disabled = !smsServiceOn() || !aud.ok.length || over;
+}
+function broadcastList() {
+  const aud = broadcastAudience();
+  const row = r => `<tr><td>${sanitize(r.c.fullName || '—')}</td><td>${(r.c.status || 'active') === 'active' ? 'Open' : 'Closed'}</td><td>${sanitize(r.mob ? _maskPhone(r.mob) : String(r.c.phone || ''))}</td><td>${r.why ? `<span style="color:#b45309">${sanitize(r.why)}</span>` : '✓ Gets the text'}</td></tr>`;
+  showModal('👥 Who gets the text', `<p style="font-size:13px">${aud.ok.length} of ${aud.rows.length} clients with a phone number get it.</p>
+    <table class="table" style="width:100%;font-size:13px"><tr><th>Client</th><th>File</th><th>Phone</th><th></th></tr>${[...aud.ok, ...aud.rows.filter(r => r.why)].map(row).join('')}</table>`, null, '720px');
+}
+async function _broadcastQueue(st, rows) {
+  let ok = 0, bad = 0;
+  for (let i = 0; i < rows.length; i += 20) {
+    const res = await Promise.allSettled(rows.slice(i, i + 20).map(r => FSYNC.queueSms(r.c.id, 'message', null, broadcastBody(st.template, r.c, st.file), st.id)));
+    res.forEach(x => x.status === 'fulfilled' ? ok++ : bad++);
+  }
+  return { ok, bad };
+}
+async function broadcastSend() {
+  if (currentUser?.role !== 'sysmanager') return;
+  const el = document.getElementById('bc-body'), template = textNormalise(el ? el.value : '');
+  if (template === textNormalise(_bcDefault()) && !broadcastFile()) { alert('Write your message first.'); return; }
+  const aud = broadcastAudience(); if (!aud.ok.length) return;
+  const file = broadcastFile();
+  if (!template && !file) { alert('Write your message or attach a file first.'); return; }
+  const bad = aud.ok.find(r => { const b = broadcastBody(template, r.c, file); return b.length > TEXT_MAX_CHARS || textParts(b) > TEXT_MAX_PARTS; });
+  if (bad) { alert(`That text is too long — at most ${TEXT_MAX_PARTS} SMS.`); return; }
+  const allow = broadcastAllowance(), now1 = Math.min(aud.ok.length, allow);
+  if (!now1) { alert('The hourly text limit is used up. Try again in an hour.'); return; }
+  const sample = broadcastBody(template, aud.ok[0].c, file);
+  if (!confirm(`Send this text to ${aud.ok.length} client${aud.ok.length === 1 ? '' : 's'} (${aud.open} open, ${aud.closed} closed)?\n\n“${sample}”\n\n${now1 < aud.ok.length ? `${now1} go now; press Continue each hour for the rest.\n\n` : ''}Texts can’t be called back once sent.`)) return;
+  const st = { id: 'bc-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + uid().slice(-6), template, file: file || null, createdAt: now(), by: currentUser?.name || '' };
+  DB.save('smsBroadcast', st); _bcDraft = null; _bcFile = null;
+  const btn = document.getElementById('bc-send'); if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+  const r = await _broadcastQueue(st, aud.ok.slice(0, now1));
+  audit('Text to all clients requested', `${r.ok} of ${aud.ok.length} clients this round (${aud.open} open, ${aud.closed} closed)${file ? ' with the file ' + file.name : ''} — ${st.id}`);
+  showToast(r.bad ? `⚠️ ${r.ok} texts on their way, ${r.bad} couldn’t be requested` : `📤 ${r.ok} texts on their way`);
+  broadcastRefresh();
+}
+async function broadcastContinue() {
+  const st = broadcastState(); if (!st || currentUser?.role !== 'sysmanager') return;
+  const rest = broadcastRemaining(st.id), n = Math.min(rest.length, broadcastAllowance());
+  if (!n) { alert('The hourly text limit is used up. Try again in an hour.'); return; }
+  const btn = document.getElementById('bc-continue'); if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+  const r = await _broadcastQueue(st, rest.slice(0, n));
+  audit('Text to all clients continued', `${r.ok} more clients — ${st.id}`);
+  showToast(`📤 ${r.ok} more texts on their way`);
+  broadcastRefresh();
+}
 function smsBudgetMonth(d) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit' }).format(d || new Date()).slice(0, 7); }
 function smsUsageHTML() {
   const u = smsUsageMonth && smsUsageMonth.month === smsBudgetMonth() ? smsUsageMonth : null;

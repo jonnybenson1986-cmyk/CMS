@@ -58,7 +58,9 @@ async function handleOutbox(snap, teamId, env) {
     providerId: result.providerId || '', processedAt: now }, result.status === 'sent' ? { sentAt: now, parts: result.parts, cost: result.cost, message: result.message || '' } : {}));
   if (result.status === 'sent') {
     // 15 minutes on the client's file for every text sent (id fixed by the text, so written once).
-    if (req.clientId) {
+    // Not for a message to every client (Settings → Text all clients): that isn't work with the
+    // client, and it would add a contact to every file, closed ones included.
+    if (req.clientId && !req.broadcastId) {
       const outId = snap.id || ref.id;
       try { await team.collection('timelogs').doc('sms-' + outId).set(lib.textTimeLog(outId, req, now)); }
       catch (e) { console.warn('time entry for text not saved:', e && e.message); }
@@ -70,7 +72,7 @@ async function handleOutbox(snap, teamId, env) {
   }
   await team.collection('auditlog').add({
     ts: now, worker: req.requestedByName || 'system', role: '', page: 'cloud-function', server: true,
-    action: req.kind === 'message' ? (result.status === 'sent' ? 'Text message sent' : 'Text message not sent')
+    action: req.kind === 'message' ? (req.broadcastId ? (result.status === 'sent' ? 'Text to all clients sent' : 'Text to all clients not sent') : (result.status === 'sent' ? 'Text message sent' : 'Text message not sent'))
       : (req.kind === 'intake' ? 'Intake form link' : 'Handbook') + (result.status === 'sent' ? ' texted (automatic)' : ' text not sent (automatic)'),
     detail: `${result.to ? result.to + ' — ' : ''}${result.status === 'sent' ? 'sent by ' + env.provider : result.reason}`,
     clientId: String(req.clientId || ''),

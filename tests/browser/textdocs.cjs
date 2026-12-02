@@ -17,7 +17,7 @@ const SEED=new Function('w',`
   const W=ms=>p.waitForTimeout(ms||300);
   const cloud=path=>p.evaluate(path=>window.__cloud.read(path),T+path);
   const put=(path,id,d)=>p.evaluate(([path,id,d])=>window.__cloud.write(path,id,d),[T+path,id,d]);
-  const alerts=[]; p.on('dialog',d=>{ alerts.push(d.message()); d.dismiss(); });
+  const alerts=[]; p.on('dialog',d=>alerts.push(d.message()));
   // The text service: send what's queued, as handler.js does (result + 15-minute time entry).
   const serve=async()=>{ const box=await cloud('smsOutbox'); for(const [id,o] of Object.entries(box)){ if(o.status) continue;
     const sentAt=new Date().toISOString(), body=o.kind==='intake'?lib.intakeMessage({fullName:'Citizen Jordan'},'https://x/i#'+o.linkId,7):o.kind==='handbook'?lib.handbookMessage({fullName:'Citizen Jordan'},'https://x/hb'):o.body;

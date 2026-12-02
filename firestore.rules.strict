@@ -241,7 +241,11 @@ service cloud.firestore {
     match /teams/{teamId}/smsOutbox/{id} {
       allow read: if inTeam(teamId);
       allow create: if inTeam(teamId)
-        && request.resource.data.keys().hasOnly(['kind', 'clientId', 'requestedBy', 'requestedByName', 'requestedAt', 'linkId', 'body'])
+        && request.resource.data.keys().hasOnly(['kind', 'clientId', 'requestedBy', 'requestedByName', 'requestedAt', 'linkId', 'body', 'broadcastId'])
+        // a message to every client (Settings → Text all clients) carries the broadcast's id
+        && (!('broadcastId' in request.resource.data)
+            || (request.resource.data.kind == 'message' && request.resource.data.broadcastId is string
+                && request.resource.data.broadcastId.size() >= 8 && request.resource.data.broadcastId.size() <= 64))
         && request.resource.data.kind in ['handbook', 'intake', 'message']
         && (request.resource.data.kind == 'handbook'
             || (request.resource.data.kind == 'intake' && request.resource.data.linkId is string && request.resource.data.linkId.size() >= 16 && request.resource.data.linkId.size() <= 64)
