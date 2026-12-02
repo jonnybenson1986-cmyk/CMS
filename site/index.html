@@ -1381,7 +1381,7 @@ function saveWorkersList() { DB.save('workersList', workersList); FSYNC.pushWork
 let referrals = DB.load('referrals', []);
 // Shown under Sign Out so anyone can check which build they are running.
 // Bump together with CACHE_NAME in service-worker.js on every release.
-const APP_VERSION = 'v136';
+const APP_VERSION = 'v137';
 function saveReferrals() { DB.save('referrals', referrals); FSYNC.pushReferrals(); }
 let timeLogs = DB.load('timelogs', []);
 let fphoApplications = DB.load('fphoApplications', []);
@@ -15659,7 +15659,7 @@ function broadcastInnerHTML() {
   const file = broadcastFile(), bodies = aud.ok.map(r => broadcastBody(tpl, r.c, file)), longest = bodies.reduce((a, b) => b.length > a.length ? b : a, broadcastBody(tpl, {}, file));
   const parts = longest ? textParts(longest) : 0, over = longest.length > TEXT_MAX_CHARS || parts > TEXT_MAX_PARTS;
   const u = smsUsageMonth && smsUsageMonth.month === smsBudgetMonth() ? smsUsageMonth : null;
-  const price = Number(u && u.costPerPart) || 0.10, budget = Number(u && u.budget) || 10, spent = Number(u && u.cost) || 0;
+  const price = Number(u && u.costPerPart) || 0.10, budget = Number(u && u.budget) || 50, spent = Number(u && u.cost) || 0;
   const smsTotal = bodies.reduce((a, b) => a + textParts(b), 0), cost = smsTotal * price, room = Math.max(0, budget - spent);
   const prog = st ? broadcastProgressHTML(st) : '';
   return `<div class="card-header"><div class="card-title">📣 Text all clients</div></div>
@@ -15786,7 +15786,7 @@ async function broadcastContinue() {
 function smsBudgetMonth(d) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit' }).format(d || new Date()).slice(0, 7); }
 function smsUsageHTML() {
   const u = smsUsageMonth && smsUsageMonth.month === smsBudgetMonth() ? smsUsageMonth : null;
-  const budget = Number(u && u.budget) || 10, cost = Number(u && u.cost) || 0, pct = Math.min(100, Math.round(cost / budget * 100));
+  const budget = Number(u && u.budget) || 50, cost = Number(u && u.cost) || 0, pct = Math.min(100, Math.round(cost / budget * 100));
   const reached = u && u.budgetReachedAt;
   return `<div style="margin-top:10px;font-size:12px"><div style="display:flex;justify-content:space-between;gap:8px"><strong>This month’s texts</strong><span>${u ? `${u.sent || 0} sent · ${u.parts || 0} SMS · ≈ $${cost.toFixed(2)}` : 'none yet'} of a <strong>$${budget.toFixed(2)}</strong> budget</span></div>
     <div style="height:8px;background:#e5e7eb;border-radius:4px;overflow:hidden;margin-top:5px" role="img" aria-label="${pct}% of the monthly SMS budget used"><div style="height:100%;width:${pct}%;background:${pct >= 90 ? '#dc2626' : pct >= 70 ? '#f59e0b' : '#16a34a'}"></div></div>

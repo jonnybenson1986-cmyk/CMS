@@ -55,13 +55,13 @@ to 160 of them: `https://<site>/hb` for the handbook and `https://<site>/i#…`
 for intake links. (The old handbook text used a "—" dash, which made it
 **4 SMS** — 4× the cost. That's fixed.)
 
-**$10 a month ≈ 100 texts.** That covers a handbook text and an intake link
-for about 50 new clients a month.
+**$50 a month ≈ 500 one-SMS texts** (about 250 with a file link). Raised from $10 in v137 so the
+organisation can text every client.
 
-### The $10/month budget — three layers
+### The $50/month budget — three layers
 
-1. **Hard cap in the text service:** `SMS_MONTHLY_BUDGET = 10` (AUD) at
-   `SMS_COST_PER_PART = 0.10`. When this month's texts reach $10, the service
+1. **Hard cap in the text service:** `SMS_MONTHLY_BUDGET = 50` (AUD) at
+   `SMS_COST_PER_PART = 0.10`. When this month's texts reach $50, the service
    **stops sending** until the 1st (Melbourne time). The CMS then hands each
    text to the worker's own phone, so nobody misses out. *Settings →
    Automatic texts* shows this month's texts and spend against the budget.

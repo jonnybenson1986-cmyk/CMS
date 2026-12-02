@@ -15,7 +15,7 @@
 //   • a client who replied STOP gets no more texts (until they reply START)
 //   • a worker's message is at most MESSAGE_MAX_PARTS SMS long
 //   • a cap on texts per hour limits the damage of any misuse or bug
-//   • a MONTHLY BUDGET (default $10) stops all automatic texts once reached —
+//   • a MONTHLY BUDGET (default $50) stops all automatic texts once reached —
 //     the CMS then hands the text back to the worker's own phone
 //
 // Cost: every text is written in plain GSM characters and kept to 160 of them,
@@ -24,7 +24,7 @@
 
 const ORG_PHONE = '(03) 5561 5315';
 const HOURLY_CAP = 150;
-const DEFAULT_MONTHLY_BUDGET = 10;      // AUD
+const DEFAULT_MONTHLY_BUDGET = 50;      // AUD
 const DEFAULT_COST_PER_PART = 0.10;     // AUD per SMS part — ClickSend ≈7.2¢ + GST + carrier fee, rounded up
 const MESSAGE_MAX_CHARS = 640;          // a worker's message (the Firestore rules allow the same)
 const MESSAGE_MAX_PARTS = 4;            // …and at most this many billed SMS
