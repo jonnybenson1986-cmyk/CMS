@@ -1381,7 +1381,7 @@ function saveWorkersList() { DB.save('workersList', workersList); FSYNC.pushWork
 let referrals = DB.load('referrals', []);
 // Shown under Sign Out so anyone can check which build they are running.
 // Bump together with CACHE_NAME in service-worker.js on every release.
-const APP_VERSION = 'v134';
+const APP_VERSION = 'v135';
 function saveReferrals() { DB.save('referrals', referrals); FSYNC.pushReferrals(); }
 let timeLogs = DB.load('timelogs', []);
 let fphoApplications = DB.load('fphoApplications', []);
@@ -4134,7 +4134,6 @@ function handbookStatus(c) {
   const before = last ? ` · last sent ${how(last)}` : '';
   if (!c.phone) return { ok: !!last, text: '📘 Handbook: add a mobile number to text it' + before };
   if (!mob) return { ok: !!last, text: '📘 Handbook: the phone number on file is not a mobile — it can\'t be texted' + (c.email ? ' (you can email it)' : '') + before };
-  if (c.ifSafeContact !== 'Yes') return { ok: false, text: '📘 Handbook not texted — "Safe to leave calls/texts?" is not Yes' + before };
   return { ok: false, ready: true, text: '📘 Handbook not yet sent to this number' + before };
 }
 // Called after an explicit intake save (never from autosave).
@@ -4201,7 +4200,8 @@ function _handbookFallback(clientId, notice) {
 async function queueHandbookSms(c, ctx) {
   const mob = auMobile(c.phone);
   if (!smsServiceOn()) { showToast('The text service isn’t set up — use Send text instead'); return false; }
-  if (c.ifSafeContact !== 'Yes' || !mob) { showToast('Not sent — needs a mobile number and "Safe to leave calls/texts?" = Yes'); return false; }
+  if (!mob) { showToast('Not sent — needs a mobile number'); return false; }
+  if (textOptedOut(c)) { showToast('Not sent — the client replied STOP'); return false; }
   if (outboxFor(c.id).some(o => smsPending(o) && !smsStuck(o))) { showToast('A handbook text for this client is already on its way'); return false; }
   if (handbookSends(c).some(h => h.toFull === mob)) { showToast('The handbook has already been sent to this number'); return false; }
   try {
@@ -4217,13 +4217,12 @@ async function queueHandbookSms(c, ctx) {
 function openHandbookSendModal(clientId, ctx, notice) {
   const c = clients.find(x => x.id === clientId); if (!c) return;
   if (ctx === true) ctx = 'intake'; if (!ctx) ctx = 'profile:intake';
-  const mob = auMobile(c.phone), safe = c.ifSafeContact === 'Yes';
+  const mob = auMobile(c.phone), safe = true;   // v135: every client can be texted (only non-sensitive information is sent)
   const q = `'${c.id}','CH','${ctx}'`;
   const btn = (ch, label, cls, dis, id) => `<button class="btn ${cls}"${id ? ` id="${id}"` : ''} ${dis ? 'disabled' : ''} onclick="sendHandbook(${q.replace('CH', ch)})">${label}</button>`;
   const html = `
     ${notice ? `<div class="alert alert-warning" id="hb-notice" style="font-size:12px">${sanitize(notice)}</div>` : ''}
     <p style="font-size:13px;margin-bottom:10px">${ctx === 'intake' ? 'Intake saved with a mobile number. ' : ''}Send <strong>${sanitize(c.fullName)}</strong> the <strong>${HANDBOOK.title}</strong>?</p>
-    ${!safe ? `<div class="alert alert-warning" style="font-size:12px">"Safe to leave calls/texts?" on the intake is <strong>${sanitize(c.ifSafeContact || 'not answered')}</strong>. Only text the client if they've agreed to texts.</div>` : ''}
     <div class="form-group"><label>Text to</label><input id="hb-to" value="${sanitize(mob || '')}" placeholder="Mobile number"></div>
     <div class="form-group"><label>Message</label><textarea id="hb-msg" style="min-height:120px;font-size:13px">${sanitize(handbookMessage(c))}</textarea>
       <div style="font-size:11px;color:var(--muted);margin-top:3px">A text can't carry the PDF itself, so it carries a link. The handbook is about ${HANDBOOK.sizeMB} MB — suggest opening it on Wi-Fi.</div></div>
@@ -4425,7 +4424,6 @@ function handbookRowState(c) {
   const st = handbookStatus(c); if (st.pending) return st.stuck ? 'stuck' : 'queued';
   if (!c.phone) return c.email ? 'emailonly' : 'nophone';
   if (!auMobile(c.phone)) return c.email ? 'emailonly' : 'landline';
-  if (c.ifSafeContact !== 'Yes') return 'noconsent';
   return 'ready';
 }
 const HB_STATE = { ready: ['Ready to text', '#065f46', '#d1fae5'], noconsent: ['Needs consent to texts', '#92400e', '#fef3c7'], emailonly: ['No mobile — email or give in person', '#1e40af', '#dbeafe'],
@@ -4449,7 +4447,7 @@ function handbookSendoutBodyHTML() {
     <p style="font-size:13px;margin-bottom:10px"><strong>${n('done')} of ${all.length}</strong> ${_hbClosed ? '' : 'open '}clients have the handbook · <strong>${n('ready')}</strong> ready to text now. New clients are offered it automatically when their intake is saved.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
       <select id="hb-filter" onchange="_hbFilter=this.value;renderHandbookSendout()">
-        ${[['todo', 'Still to give'], ['ready', 'Ready to text'], ['noconsent', 'Needs consent'], ['emailonly', 'No mobile'], ['done', 'Has the handbook'], ['all', 'Everyone']].map(([v, l]) => `<option value="${v}"${_hbFilter === v ? ' selected' : ''}>${l}</option>`).join('')}
+        ${[['todo', 'Still to give'], ['ready', 'Ready to text'], ['emailonly', 'No mobile'], ['done', 'Has the handbook'], ['all', 'Everyone']].map(([v, l]) => `<option value="${v}"${_hbFilter === v ? ' selected' : ''}>${l}</option>`).join('')}
       </select>
       <label style="font-size:12px;display:flex;gap:4px;align-items:center"><input type="checkbox" ${_hbClosed ? 'checked' : ''} onchange="_hbClosed=this.checked;renderHandbookSendout()"> include closed files</label>
       ${smsServiceOn() && n('ready') ? `<button class="btn btn-primary btn-sm" id="hb-sendall" onclick="handbookSendAllAuto()">📤 Send automatically to all ${n('ready')} ready</button>` : ''}
@@ -14683,13 +14681,12 @@ function _ifCreateHTML(c, st, f) {
     ${FSYNC.isReady() ? '' : '<div class="alert alert-warning" style="font-size:12px;margin-top:10px">Cloud Sync isn’t connected on this device — the link needs it.</div>'}`;
 }
 function _ifLiveHTML(c, f) {
-  const st = intakeFormState(f), mob = auMobile(c.phone), safe = c.ifSafeContact === 'Yes', url = intakeLinkUrl(f.linkId);
+  const st = intakeFormState(f), mob = auMobile(c.phone), safe = true, url = intakeLinkUrl(f.linkId);
   const ob = (smsOutbox || []).filter(o => o.kind === 'intake' && o.linkId === f.linkId).sort((a, b) => String(a.requestedAt).localeCompare(String(b.requestedAt))).pop();
   const obText = !ob ? '' : ob.status === 'sent' ? `✓ Texted to ${sanitize(ob.to || '')} ${fmtdt(ob.sentAt)} · ${TEXT_LOG_MINUTES} min logged · ${textAckHTML(ob)}` : smsPending(ob) ? (smsStuck(ob) ? '⚠️ Automatic text not picked up — send it from your phone' : 'Automatic text on its way…') : `⚠️ Automatic text not sent: ${sanitize(ob.reason || ob.status)}`;
   const sends = (f.sends || []).map(s => `${fmtdt(s.at)} — ${sanitize(s.channel)}${s.by ? ' by ' + sanitize(s.by) : ''}`);
   return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">${_ifChip(st)}<span style="font-size:12px;color:var(--muted)">Made ${fmtdt(f.createdAt)}${f.createdBy ? ' by ' + sanitize(f.createdBy) : ''} · works until <strong>${fmt(new Date(_ifExpMs(f)).toISOString())}</strong>${f.needsDob ? ' · asks for date of birth' : ''}${f.savedAt ? ' · last saved ' + fmtdt(f.savedAt) : ''}</span></div>
     <div class="form-group"><label for="if-url">Link</label><div style="display:flex;gap:6px"><input id="if-url" readonly value="${sanitize(url)}" style="font-family:monospace;font-size:12px" onfocus="this.select()"><button class="btn btn-sm btn-outline" onclick="sendIntakeLink('${sanitize(f.id)}','copy')">📋 Copy</button></div></div>
-    ${!safe && mob ? `<div class="alert alert-warning" style="font-size:12px">"Safe to leave calls/texts?" is <strong>${sanitize(c.ifSafeContact || 'not answered')}</strong>. Only text the link if they’ve agreed to texts.</div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
       <button class="btn btn-outline" id="if-open" onclick="sendIntakeLink('${sanitize(f.id)}','open')" title="Opens the form here. Hand the phone or tablet to ${sanitize(smsFirstName(c))} to fill in and sign.">📱 Open on this device</button>
       ${smsServiceOn() ? `<button class="btn btn-primary" id="if-auto" ${safe && mob && !_ifTextPending(f) ? '' : 'disabled'} onclick="sendIntakeLink('${sanitize(f.id)}','auto')">📤 Text it from the CMS</button>` : ''}
@@ -14751,7 +14748,6 @@ async function sendIntakeLink(formId, channel) {
     _ifRefreshModal(c.id); return true;
   }
   if (channel === 'sms') {
-    if (c.ifSafeContact !== 'Yes' && !confirm(`"Safe to leave calls/texts?" is ${c.ifSafeContact || 'not answered'} for ${c.fullName}.\n\nOnly text the link if they have agreed to texts. Send anyway?`)) return;
     openExternalLink(`sms:${mob || String(c.phone || '').replace(/[^\d+]/g, '')}?&body=${encodeURIComponent(msg)}`);
     return _ifRecordSend(f, c, 'text from ' + (currentUser?.name ? currentUser.name.split(' ')[0] + '’s' : 'worker’s') + ' phone to ' + _maskPhone(mob));
   }
@@ -14766,7 +14762,6 @@ async function sendIntakeLink(formId, channel) {
 function _ifTextBlock(c, f) {
   if (!smsServiceOn()) return 'The text service isn’t set up — link Twilio in Settings, or use Text from my phone';
   if (!auMobile(c.phone)) return 'There is no Australian mobile number on the file';
-  if (c.ifSafeContact !== 'Yes') return '“Safe to leave calls/texts?” is not Yes on the intake';
   if (typeof textOptedOut === 'function' && textOptedOut(c)) return 'The client replied STOP, so texts are switched off';
   if (f && _ifTextPending(f)) return 'This intake link is already on its way';
   return '';
@@ -15009,11 +15004,10 @@ function _cfCreateHTML(c, st) {
     ${FSYNC.isReady() ? '' : '<div class="alert alert-warning" style="font-size:12px;margin-top:10px">Cloud Sync isn’t connected on this device — the link needs it.</div>'}`;
 }
 function _cfLiveHTML(c, f) {
-  const mob = auMobile(c.phone), safe = c.ifSafeContact === 'Yes', url = consentLinkUrl(f.linkId);
+  const mob = auMobile(c.phone), safe = true, url = consentLinkUrl(f.linkId);
   const sends = (f.sends || []).map(s => `${fmtdt(s.at)} — ${sanitize(s.channel)}${s.by ? ' by ' + sanitize(s.by) : ''}`);
   return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">${_cfChip('open')}<span style="font-size:12px;color:var(--muted)">Made ${fmtdt(f.createdAt)}${f.createdBy ? ' by ' + sanitize(f.createdBy) : ''} · works until <strong>${fmt(new Date(_ifExpMs(f)).toISOString())}</strong>${f.needsDob ? ' · asks for their date of birth' : ' · <strong>no date of birth asked</strong>'}</span></div>
     <div class="form-group"><label for="cf-url">Link</label><div style="display:flex;gap:6px"><input id="cf-url" readonly value="${sanitize(url)}" style="font-family:monospace;font-size:12px" onfocus="this.select()"><button class="btn btn-sm btn-outline" onclick="sendConsentLink('${sanitize(f.id)}','copy')">📋 Copy</button></div></div>
-    ${!safe && mob ? `<div class="alert alert-warning" style="font-size:12px">"Safe to leave calls/texts?" is <strong>${sanitize(c.ifSafeContact || 'not answered')}</strong>. Only text the link if they’ve agreed to texts.</div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
       <button class="btn btn-primary" id="cf-open" onclick="sendConsentLink('${sanitize(f.id)}','open')" title="Opens the form here. Hand the phone or tablet to ${sanitize(smsFirstName(c))} to sign.">📱 Open on this device</button>
       <button class="btn btn-outline" id="cf-sms" ${mob ? '' : 'disabled'} onclick="sendConsentLink('${sanitize(f.id)}','sms')">💬 Text from my phone</button>
@@ -15059,7 +15053,6 @@ async function sendConsentLink(formId, channel) {
     return _cfRecordSend(f, c, 'opened on this device for the client to sign');
   }
   if (channel === 'sms') {
-    if (c.ifSafeContact !== 'Yes' && !confirm(`"Safe to leave calls/texts?" is ${c.ifSafeContact || 'not answered'} for ${c.fullName}.\n\nOnly text the link if they have agreed to texts. Send anyway?`)) return;
     openExternalLink(`sms:${mob || String(c.phone || '').replace(/[^\d+]/g, '')}?&body=${encodeURIComponent(consentLinkMessage(c, f))}`);
     return _cfRecordSend(f, c, 'text from ' + (currentUser?.name ? currentUser.name.split(' ')[0] + '’s' : 'worker’s') + ' phone to ' + _maskPhone(mob));
   }
@@ -15335,7 +15328,6 @@ function textBlockReason(c) {
   if (!FSYNC.isReady()) return 'Texts need the cloud connection (Settings → Firebase).';
   if (!(smsConfig && smsConfig.twoWay)) return 'Two-way texts are not switched on yet. The System Manager turns them on in Settings → Automatic texts, once the Twilio number is set up.';
   if (!auMobile(c.phone)) return 'There is no Australian mobile number on this file — add one in Edit details.';
-  if (c.ifSafeContact !== 'Yes') return 'The client has not said it is safe to leave texts (“Safe to leave calls/texts?” on the intake is not Yes).';
   if (textOptedOut(c)) return 'The client replied STOP, so texts to this number are switched off. They can reply START to turn them back on.';
   return '';
 }
@@ -15417,13 +15409,13 @@ function renderTextsTab(c) {
 // The client is asked to reply YES, which shows here as the receipt.
 function textDocsHTML(c) {
   if (!smsServiceOn()) return '';
-  const mob = auMobile(c.phone), safe = c.ifSafeContact === 'Yes', off = !mob || !safe || textOptedOut(c);
+  const mob = auMobile(c.phone), off = !mob || textOptedOut(c);
   const f = currentIntakeForm(c.id), st = intakeFormState(f), done = st === 'submitted' || st === 'applied';
   return `<div id="tx-docs" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">
     <span style="font-size:12px;font-weight:600">Send a document:</span>
     <button class="btn btn-sm btn-outline" id="tx-handbook" ${off ? 'disabled' : ''} onclick="textHandbook('${sanitize(c.id)}')">📘 Text the handbook</button>
     <button class="btn btn-sm btn-outline" id="tx-intake" ${off || done ? 'disabled' : ''} title="${done ? 'The intake form has already come back' : 'Makes a link if needed (works 7 days) and texts it'}" onclick="textIntakeForm('${sanitize(c.id)}')">📲 Text the intake form</button>
-    <span style="font-size:11px;color:var(--muted)">${off ? 'Needs a mobile number, “Safe to leave calls/texts?” = Yes and no STOP reply.' : `The client is asked to reply YES to confirm they got it · ${TEXT_LOG_MINUTES} min logged on the file for every text sent.`}</span></div>`;
+    <span style="font-size:11px;color:var(--muted)">${off ? 'Needs a mobile number, and no STOP reply.' : `The client is asked to reply YES to confirm they got it · ${TEXT_LOG_MINUTES} min logged on the file for every text sent.`}</span></div>`;
 }
 async function sendClientText(id) {
   const c = clients.find(x => x.id === id); if (!c || !canViewClient(c)) return;
@@ -15559,7 +15551,7 @@ function broadcastBody(template, c, file) {
 function broadcastAudience() {
   const rows = (clients || []).filter(c => c && !c._demo && !c._deleted && String(c.phone || '').trim()).map(c => {
     const mob = auMobile(c.phone);
-    const why = !mob ? 'Not a mobile number' : c.ifSafeContact !== 'Yes' ? 'Hasn’t agreed to texts' : textOptedOut(c) ? 'Replied STOP' : '';
+    const why = !mob ? 'Not a mobile number' : textOptedOut(c) ? 'Replied STOP' : '';
     return { c, mob, why };
   });
   return { rows, ok: rows.filter(r => !r.why), open: rows.filter(r => !r.why && (r.c.status || 'active') === 'active').length,
@@ -15603,7 +15595,7 @@ function broadcastInnerHTML() {
       <div class="stat-card" style="flex:1;min-width:130px"><div class="label">Have a phone number</div><div class="value" style="font-size:22px">${aud.rows.length}</div><div class="sub">open and closed</div></div>
       <div class="stat-card" style="flex:2;min-width:200px"><div class="label">Left out</div><div class="value" style="font-size:22px;color:#b45309">${left.length}</div><div class="sub" id="bc-left">${Object.entries(reasons).map(([k, v]) => `${sanitize(k)}: ${v}`).join(' · ') || 'nobody'}</div></div>
     </div>
-    <p style="font-size:11px;color:var(--muted);margin:-4px 0 10px">Clients who haven’t said it’s safe to text them (“Safe to leave calls/texts?” on the intake) or who replied STOP are never texted — the text service checks this for every client.</p>
+    <p style="font-size:11px;color:var(--muted);margin:-4px 0 10px">Only send information that isn’t sensitive. Clients who replied STOP are never texted — the text service checks this for every client.</p>
     <label for="bc-body" style="font-size:12px;font-weight:600">Message <span style="font-weight:400;color:var(--muted)">— <code>{name}</code> becomes each client’s first name</span></label>
     <textarea id="bc-body" rows="4" onpaste="broadcastPaste(event)" maxlength="${TEXT_MAX_CHARS + 60}" style="width:100%;margin-top:4px;font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card,#fff);color:var(--text);box-sizing:border-box" oninput="broadcastInput(this)">${sanitize(tpl)}</textarea>
     <div id="bc-meta" style="font-size:12px;color:${over ? 'var(--danger)' : 'var(--muted)'};margin-top:4px">${longest.length}/${TEXT_MAX_CHARS} characters (longest copy) · ${parts} SMS each${over ? ` — too long (at most ${TEXT_MAX_PARTS} SMS)` : ''} · ${aud.ok.length} texts ≈ <strong>$${cost.toFixed(2)}</strong> · this month $${spent.toFixed(2)} of a $${budget.toFixed(2)} budget used${cost > room + 1e-9 ? ` — <strong style="color:#b45309">only about ${Math.floor(room / (price * Math.max(1, parts)))} will go before the budget runs out</strong> (raise SMS_MONTHLY_BUDGET and deploy the text service again)` : ''}</div>

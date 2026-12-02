@@ -49,10 +49,10 @@ test('outbox request → text sent once, results written back and audited', asyn
   await handleOutbox(snap(T + '/smsOutbox/r1'), 'worngundidj', env);                     // event delivered twice
   assert.equal(sent.length, 1);
 
-  assert.equal((await fire('r3', { kind: 'handbook', clientId: 'c2', requestedBy: 'u1' })).status, 'skipped');   // no consent
+  assert.equal((await fire('r3', { kind: 'handbook', clientId: 'c2', requestedBy: 'u1' })).status, 'sent');      // v135: "Safe to leave calls/texts?" = No is texted too
   assert.equal((await fire('r4', { kind: 'handbook', clientId: 'c1', requestedBy: 'u2' })).status, 'skipped');   // not staff
   assert.equal((await fire('r5', { kind: 'handbook', clientId: 'nope', requestedBy: 'u1' })).status, 'skipped'); // no such file
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 2);
   assert.ok(audits().some(a => a.action === 'Handbook text not sent (automatic)'));
 });
 

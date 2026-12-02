@@ -22,14 +22,14 @@ const SEED=new Function('w',`
   await p.evaluate(()=>showPage('settings')); await W(400);
   ok('B1 Settings has the "Text all clients" card for the System Manager', await p.evaluate(()=>!!document.getElementById('bc-card') && /Text all clients/.test(document.getElementById('bc-card').innerText)));
   const card=await p.evaluate(()=>({ n:document.getElementById('bc-count').innerText, left:document.getElementById('bc-left').innerText, txt:document.getElementById('bc-card').innerText }));
-  ok('B2 counts: 2 get it (1 open, 1 closed) of 5 with a phone; left out: landline, not agreed, replied STOP', card.n==='2' && /1 open · 1 closed/.test(card.txt) && /Not a mobile number: 1/.test(card.left) && /Hasn’t agreed to texts: 1/.test(card.left) && /Replied STOP: 1/.test(card.left), JSON.stringify(card));
+  ok('B2 counts: 3 get it (1 open, 2 closed — "Safe to leave calls/texts?" No included) of 5 with a phone; left out: landline, replied STOP', card.n==='3' && /1 open · 2 closed/.test(card.txt) && /Not a mobile number: 1/.test(card.left) && /Replied STOP: 1/.test(card.left) && !/agreed/.test(card.left), JSON.stringify(card));
   await p.fill('#bc-body','Hi {name}, the office is closed this Friday. - Worn Gundidj'); await W(100);
   await p.click('#bc-send'); await W(1200);
   const box=Object.values(await cloud('smsOutbox'));
-  ok('B3 a confirmation was asked first (with the count and the open/closed split)', dialogs.length===1 && /Send this text to 2 clients \(1 open, 1 closed\)/.test(dialogs[0]), dialogs[0]);
-  ok('B4 one text per client, open and closed, each personalised and carrying the same broadcast id', box.length===2 && box.every(o=>o.kind==='message' && /^bc-\d{8}-/.test(o.broadcastId)) && new Set(box.map(o=>o.broadcastId)).size===1
+  ok('B3 a confirmation was asked first (with the count and the open/closed split)', dialogs.length===1 && /Send this text to 3 clients \(1 open, 2 closed\)/.test(dialogs[0]), dialogs[0]);
+  ok('B4 one text per client, open and closed, each personalised and carrying the same broadcast id', box.length===3 && box.every(o=>o.kind==='message' && /^bc-\d{8}-/.test(o.broadcastId)) && new Set(box.map(o=>o.broadcastId)).size===1
     && box.some(o=>o.clientId==='a' && o.body==='Hi Jordan, the office is closed this Friday. - Worn Gundidj') && box.some(o=>o.clientId==='b' && /^Hi Alex,/.test(o.body)), JSON.stringify(box.map(o=>[o.clientId,o.body])));
-  ok('B5 nobody who hasn\'t agreed, replied STOP or has no mobile was asked for', !box.some(o=>['c','d','e','f'].includes(o.clientId)));
+  ok('B5 the client marked "No" gets it; nobody who replied STOP or has no mobile was asked for', box.some(o=>o.clientId==='d') && !box.some(o=>['c','e','f'].includes(o.clientId)));
   // the service sends one, fails one on the hourly limit → progress, Continue re-sends just that one
   const ids=Object.keys(await cloud('smsOutbox')), all=await cloud('smsOutbox');
   await p.evaluate(([ids,all,T])=>{ const t=new Date().toISOString();
@@ -40,7 +40,7 @@ const SEED=new Function('w',`
   await p.click('#bc-continue'); await W(900);
   const box2=Object.values(await cloud('smsOutbox'));
   const failedClient=all[ids[1]].clientId;
-  ok('B7 Continue asks again only for the one that wasn\'t sent', box2.length===3 && box2.filter(o=>o.clientId===failedClient).length===2, JSON.stringify(box2.map(o=>o.clientId)));
+  ok('B7 Continue asks again only for the one that wasn\'t sent', box2.length===4 && box2.filter(o=>o.clientId===failedClient).length===2, JSON.stringify(box2.map(o=>o.clientId)));
   ok('B8 no time is logged for these texts', await p.evaluate(()=>!timeLogs.some(t=>/^sms-/.test(t.id||''))));
   await p.evaluate(()=>{ openClientProfile('a'); switchProfileTab('texts','a'); }); await W(400);
   const th=await p.evaluate(()=>document.getElementById('tx-thread').innerText);
@@ -65,7 +65,7 @@ const SEED=new Function('w',`
   const before=Object.keys(await cloud('smsOutbox')).length;
   await p.click('#bc-send'); await W(1200);
   const fresh=Object.values(await cloud('smsOutbox')).filter(o=>o.body && /Christmas closure/.test(o.body));
-  ok('B15 each text is the message plus the file\'s link on its own line', fresh.length===2 && fresh.every(o=>/\nhttps:\/\/files\.example\.org\/Christmas-closure\.pdf\?token=abc$/.test(o.body)) && fresh.some(o=>/^Hi Jordan, our Christmas closure/.test(o.body)), JSON.stringify(fresh.map(o=>o.body)));
+  ok('B15 each text is the message plus the file\'s link on its own line', fresh.length===3 && fresh.every(o=>/\nhttps:\/\/files\.example\.org\/Christmas-closure\.pdf\?token=abc$/.test(o.body)) && fresh.some(o=>/^Hi Jordan, our Christmas closure/.test(o.body)), JSON.stringify(fresh.map(o=>o.body)));
   ok('B16 the last-send summary names the file', /📎 Christmas-closure\.pdf/.test(await p.evaluate(()=>document.getElementById('bc-progress').innerText)));
   ok('B17 after sending, the box is clear for the next text (no file carried over)', await p.evaluate(()=>!broadcastFile() && !!document.getElementById('bc-file-input')));
   await p.evaluate(()=>{ closeModal(); currentUser.role='worker'; showPage('settings'); }); await W(300);

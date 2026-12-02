@@ -12,13 +12,12 @@ it is safe to merge the code first.
 
 ## How it works
 
-1. A worker saves an intake with a mobile number and "Safe to leave
-   calls/texts?" = **Yes**.
+1. A worker saves an intake with a mobile number.
 2. The CMS adds a request to the `smsOutbox` collection — just the client's
    id and who asked. It never contains a phone number or message.
 3. The Cloud Function `sendHandbookSms` (Sydney) picks it up and checks, from
    the client's own file: the requester is in the staff directory, the client
-   agreed to texts, the number is an Australian mobile, the handbook hasn't
+   hasn't replied STOP, the number is an Australian mobile, the handbook hasn't
    already gone to that number, and fewer than 150 texts went out this hour.
 4. If all pass, it sends the text through the provider and writes the result
    back (sent / not sent and why). The client's file and the audit log show it.
@@ -39,8 +38,10 @@ wording — the Firestore rules and the function enforce that.
   terms where messages and logs are stored. If a provider stores data
   overseas, that is a cross-border disclosure under APP 8 and needs to be
   covered by your privacy policy and consent wording.
-* **Consent:** the CMS only texts clients whose intake says "Safe to leave
-  calls/texts? = Yes". Keep it that way.
+* **Who can be texted (v135):** every client with an Australian mobile, whatever "Safe to leave
+  calls/texts?" says on the intake. The organisation decided this because texts carry only
+  non-sensitive information. Keep it that way: never put personal or sensitive details in a text.
+  A client who replies STOP is never texted until they reply START.
 * **Sender name:** Australia regulates alphanumeric sender names (e.g.
   "WornGundidj") — ask the provider whether it must be registered. A text
   from a number the provider leases you also lets clients reply.
@@ -135,8 +136,7 @@ managers and supervisors, who put it on the right file or dismiss it.
 ### How it works
 * **Sending:** the CMS adds a request to `smsOutbox` with `kind: "message"`, the client's id and
   the words. It never includes a phone number. The text service reads the number from the client's
-  file and checks everything it checks for the handbook: staff directory, "Safe to leave
-  calls/texts? = Yes", an Australian mobile, the hourly cap and the monthly budget. It also checks
+  file and checks everything it checks for the handbook: staff directory, an Australian mobile, the hourly cap and the monthly budget. It also checks
   that the client hasn't replied STOP and that the text is at most 4 SMS (640 characters). Then it
   sends the text from your Twilio number and writes the result back.
 * **Replies:** Twilio sends each reply to the Cloud Function `receiveSms`. The function checks
@@ -169,8 +169,8 @@ managers and supervisors, who put it on the right file or dismiss it.
 ### Text all clients (Settings, System Manager — v134)
 
 **Settings → 📣 Text all clients** sends one text to every client with a mobile number, open and closed.
-- **Who is left out:** clients whose "Safe to leave calls/texts?" isn't Yes, clients who replied STOP, and
-  numbers that aren't mobiles. The card shows the counts and **See who gets it** lists everyone. The text
+- **Who is left out:** clients who replied STOP, and numbers that aren't mobiles ("Safe to leave
+  calls/texts?" is not checked since v135). The card shows the counts and **See who gets it** lists everyone. The text
   service checks each client again before sending.
 - **Personalising:** `{name}` in the message becomes each client's first name.
 - **Attaching a file:** you can attach a PDF, picture, Word, Excel or PowerPoint file (up to 10 MB). Choose it,
