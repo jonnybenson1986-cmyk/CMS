@@ -96,6 +96,13 @@ for (const file of Object.keys(RULES)) {
   // two-way texts: a worker's message carries its words — but never a number, and only kind "message" may have words
   const msg = { kind: 'message', clientId: 'c1', requestedBy: 'u-wkr', requestedByName: 'Sam', requestedAt: '2026-11-23T10:00:00Z', body: 'Hi Jordan, see you at 2pm' };
   await check(f + ' two-way: staff can send a client a message', assertSucceeds(addDoc(collection(wkr, T + '/smsOutbox'), msg)));
+  await check(f + ' text all clients: a message can carry its broadcast id', assertSucceeds(addDoc(collection(wkr, T + '/smsOutbox'), { ...msg, broadcastId: 'bc-20261202-ab12' })));
+  await check(f + ' text all clients: only on a message, and only a short id', Promise.all([
+    assertFails(addDoc(collection(wkr, T + '/smsOutbox'), { ...ok, broadcastId: 'bc-20261202-ab12' })),
+    assertFails(addDoc(collection(wkr, T + '/smsOutbox'), { ...msg, broadcastId: 'x' })),
+    assertFails(addDoc(collection(wkr, T + '/smsOutbox'), { ...msg, broadcastId: 'x'.repeat(65) })),
+    assertFails(addDoc(collection(wkr, T + '/smsOutbox'), { ...msg, broadcastId: 7 })),
+  ]));
   await check(f + ' two-way: a message cannot be empty, over 640 characters, or carry a number', Promise.all([
     assertFails(addDoc(collection(wkr, T + '/smsOutbox'), { ...msg, body: '' })),
     assertFails(addDoc(collection(wkr, T + '/smsOutbox'), { ...msg, body: 'x'.repeat(641) })),

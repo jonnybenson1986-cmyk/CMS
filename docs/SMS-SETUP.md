@@ -166,6 +166,25 @@ managers and supervisors, who put it on the right file or dismiss it.
   last 30 days as received (`ackAt`). The CMS shows **✅ Client confirmed receipt** with the date, and the audit
   log records it. An intake form sent back is also proof that it arrived.
 
+### Text all clients (Settings, System Manager — v134)
+
+**Settings → 📣 Text all clients** sends one text to every client with a mobile number, open and closed.
+- **Who is left out:** clients whose "Safe to leave calls/texts?" isn't Yes, clients who replied STOP, and
+  numbers that aren't mobiles. The card shows the counts and **See who gets it** lists everyone. The text
+  service checks each client again before sending.
+- **Personalising:** `{name}` in the message becomes each client's first name.
+- **Attaching a file:** you can attach a PDF, picture, Word, Excel or PowerPoint file (up to 10 MB). Choose it,
+  drag it in, or paste it with Ctrl+V. It is uploaded to Cloud Storage (`teams/<team>/smsFiles/`) and its link
+  goes on its own line at the end of every text. An ordinary SMS can't carry a file. **Anyone with the link can
+  open the file**, so attach only things meant for everyone. The link makes each text about 2 SMS.
+- **Limits:** at most 150 texts go each hour (the service's cap), so a big send goes in rounds. The card shows
+  progress and a **Continue** button. The monthly budget (`SMS_MONTHLY_BUDGET`, default $10) also applies. The
+  card estimates the cost and warns when the budget won't cover it. Raise the budget (repository variable
+  `SMS_MONTHLY_BUDGET`) and deploy the text service again before a large send.
+- **No time logged:** these texts don't log 15 minutes on the file. A notice to everyone isn't work with the
+  client, and logging it would add a contact to every file, closed ones included. Replies come back to each
+  client's 💬 Texts tab as usual.
+
 ### Cost and privacy
 * **Twilio prices** are in US dollars. Check them at twilio.com → Pricing → SMS → Australia before
   you start. When this was written, an Australian mobile number cost about US$6.50 a month, an

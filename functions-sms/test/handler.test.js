@@ -271,3 +271,17 @@ test('a YES reply confirms the latest handbook/intake text; other replies and ol
   const audits = [...store.keys()].filter(k => k.startsWith(T + '/auditlog/')).map(k => store.get(k).action);
   assert.ok(audits.includes('Text received - client confirmed receipt of the intake form') && audits.includes('Text received - client confirmed receipt of the handbook'));
 });
+
+test('a message to every client (broadcast) is sent but logs no time', async () => {
+  const { store, snap, db } = memoryFirestore();
+  const T = 'teams/worngundidj';
+  store.set(T + '/staff/list', { list: [{ email: 'a@b.org' }] });
+  store.set(T + '/clients/c1', { fullName: 'Citizen Jordan', phone: '0491570156', ifSafeContact: 'Yes', status: 'closed' });
+  const sent = []; const env = { db, provider: 'twilio', increment: (v) => ({ __inc: v }), auth: { getUser: async () => ({ email: 'a@b.org' }) },
+    send: async (to, body) => { sent.push({ to, body }); return 'M'; } };
+  store.set(T + '/smsOutbox/b1', { kind: 'message', clientId: 'c1', body: 'Hi Jordan, the office is closed Friday.', broadcastId: 'bc-20261202-ab12', requestedBy: 'u', requestedByName: 'Sam' });
+  await handleOutbox(snap(T + '/smsOutbox/b1'), 'worngundidj', env);
+  assert.equal(store.get(T + '/smsOutbox/b1').status, 'sent'); assert.equal(sent.length, 1);
+  assert.equal([...store.keys()].filter(k => k.startsWith(T + '/timelogs/')).length, 0, 'no time logged for a broadcast');
+  assert.ok([...store.keys()].some(k => k.startsWith(T + '/auditlog/') && store.get(k).action === 'Text to all clients sent'));
+});
