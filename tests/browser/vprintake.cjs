@@ -3,7 +3,7 @@
 const {start}=require('./harness.cjs');
 const SEED=new Function('w',`
   w('staff','list',{list:[{email:'jon.benson@worngundidj.org.au',name:'Jon Benson',role:'sysmanager'},{email:'sam.worker@worngundidj.org.au',name:'Sam Worker',role:'worker'},{email:'sue.supervisor@worngundidj.org.au',name:'Sue Supervisor',role:'supervisor'}]});
-  w('clients','a',{id:'a',fullName:'Jordan Citizen',status:'active',sewb:true,dob:'1941-03-14',address:'1 Example Road, Sampleton VIC 3000',phone:'0491 570 156',created:'2026-09-01T09:00'});
+  w('clients','a',{id:'a',fullName:'Jordan Citizen',status:'active',sewb:true,dob:'1941-03-14',address:'1 Example Road, Sampleton VIC 3000',phone:'0491 570 156',handbookPrompted:'0491570156',created:'2026-09-01T09:00'});   // already offered the handbook: saving the intake doesn't open that window (since v135 every mobile is offered it)
   w('clients','b',{id:'b',fullName:'Alex Sample',status:'active',sewb:true,dob:'1950-07-02',created:'2026-01-01T09:00'});
   w('clients','x',{id:'x',fullName:'Casey <img src=x onerror=window.__xss=1> Example',status:'active',sewb:true,created:'2026-01-01T09:00',
     vpr:{c1:'Yes',c2:'Yes',c3:'Yes',consent:'Yes',consentMethod:'written',consentDate:'2026-11-01',consentBy:'Sam Worker',listed:true,listedAt:'2026-11-01T10:00',alert:{at:'2026-11-01T10:00',by:'<b>Sam</b>',why:'All four criteria met at intake'}}});
