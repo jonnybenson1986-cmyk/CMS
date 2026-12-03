@@ -554,6 +554,9 @@
     <div class="nav-item" onclick="showPage('homeownership')">
       <span class="icon">🏠</span><span>First Peoples Home Ownership</span>
     </div>
+    <div class="nav-item" onclick="showPage('housingpilot')">
+      <span class="icon">🏘️</span><span>Housing Pilot</span>
+    </div>
   </div>
   <div class="nav-section">
     <div class="nav-section-label">Admin</div>
@@ -642,6 +645,8 @@
 <script src="intake/intake-fields.js"></script>
 <script src="data-health.js"></script>
 <script src="vpr.js"></script>
+<script src="housing-pilot.js"></script>
+<script src="housing-pilot-ui.js"></script>
 <script src="consent/consent-text.js"></script>
 <script src="teams.js"></script>
 <script>
@@ -862,6 +867,10 @@ const FSYNC = (() => {
     try { const f = await col('fpho').doc('list').get(); if(f.exists){ const d=f.data();
       if(Array.isArray(d.clients)){ fphoClients=d.clients; DB.save('fphoClients',fphoClients); }
       if(Array.isArray(d.applications)){ fphoApplications=d.applications; DB.save('fphoApplications',fphoApplications); } } } catch(e){}
+    try { const [hr, hc, hs] = await Promise.all([col('hpRenters').get(), col('hpRecords').get(), col('hpConfig').doc('settings').get()]);
+      hpRenters = _keep(hpRenters, hr.docs.map(d=>d.data())); DB.save('hpRenters', hpRenters);
+      hpRecords = _keep(hpRecords, hc.docs.map(d=>d.data())); DB.save('hpRecords', hpRecords);
+      if (hs.exists) { hpConfig = hs.data() || {}; DB.save('hpConfig', hpConfig); } } catch(e){ console.warn('Housing Pilot load:', e.message); }
     try { const w2 = await col('walkins').doc('list').get(); const l=w2.exists?w2.data().list:null; if(Array.isArray(l)){ walkins=_keep(walkins,l); DB.save('walkins',walkins); } } catch(e){}
     try { const ce = await col('calevents').doc('list').get(); const l=ce.exists?ce.data().list:null; if(Array.isArray(l)){ calEvents=_keep(calEvents,l); DB.save('calevents',calEvents); } } catch(e){}
     try { const rs2 = await col('resources').doc('list').get(); const l=rs2.exists?rs2.data().list:null; if(Array.isArray(l)){ resources=_keep(resources,l); DB.save('resources',resources); } } catch(e){}
@@ -932,6 +941,13 @@ const FSYNC = (() => {
     _listeners.push(col('smsInbox').onSnapshot(snap=>{ smsInbox=snap.docs.map(d=>Object.assign({id:d.id},d.data())); DB.save('smsInbox',smsInbox); try{ _textsRefresh(); }catch(_){} }, e=>console.warn('smsInbox listener:', e.message)));
     _listeners.push(col('smsOptOut').onSnapshot(snap=>{ smsOptOut=snap.docs.map(d=>Object.assign({id:d.id},d.data())); DB.save('smsOptOut',smsOptOut); try{ _textsRefresh(); }catch(_){} }, e=>console.warn('smsOptOut listener:', e.message)));
     // 🔗 Twilio linked from Settings: the status only (the login itself is kept where no browser can read it).
+    // 🏘️ Housing Pilot. A record deleted as a draft stays as a tombstone (_deleted), so another device can't bring it back.
+    const _hpIn = (key, snap) => { if(!trust(snap)) return; const fresh = snap.docs.map(d=>d.data());
+      if (key==='hpRenters') { hpRenters=_keep(hpRenters,fresh); DB.save('hpRenters',hpRenters); } else { hpRecords=_keep(hpRecords,fresh); DB.save('hpRecords',hpRecords); }
+      if (currentPage==='housingpilot' && !document.querySelector('.modal-overlay')) { try { hpRefresh(); } catch(_){} } };
+    _listeners.push(col('hpRenters').onSnapshot(s=>_hpIn('hpRenters',s), e=>console.warn('hpRenters listener:',e.message)));
+    _listeners.push(col('hpRecords').onSnapshot(s=>_hpIn('hpRecords',s), e=>console.warn('hpRecords listener:',e.message)));
+    _listeners.push(col('hpConfig').doc('settings').onSnapshot(doc=>{ if(doc.metadata.hasPendingWrites) return; if(doc.exists){ hpConfig=doc.data()||{}; DB.save('hpConfig',hpConfig); } }, e=>console.warn('hpConfig listener:',e.message)));
     _listeners.push(col('smsLink').doc('status').onSnapshot(doc=>{ twilioLink = doc.exists ? doc.data() : null; DB.save('twilioLink', twilioLink); try{ _twilioRefresh(); }catch(_){} }, e=>console.warn('smsLink listener:', e.message)));
     // The worker list and the names a System Manager removed (Settings → Remove a worker's name), kept up to date on every device.
     _listeners.push(col('workersList').onSnapshot(snap=>{ if(snap.metadata && snap.metadata.hasPendingWrites) return; _workersFromCloud(snap.docs); }, e=>console.warn('workersList listener:', e.message)));
@@ -1022,7 +1038,13 @@ const FSYNC = (() => {
     const copy=JSON.parse(JSON.stringify(c)); copy.wf.brokReceipt='__local_only__'; return copy;
   }
 
-  async function pushAll()     { if(!db)return; await Promise.all([_batch('clients',clients.map(_sanitiseClient),c=>c.id),_batch('notes',notes,n=>n.id),_batch('timelogs',timeLogs,t=>t.id||t.date+'-'+t.clientId)]); }
+  async function pushAll()     { if(!db)return; await Promise.all([_batch('clients',clients.map(_sanitiseClient),c=>c.id),_batch('notes',notes,n=>n.id),_batch('timelogs',timeLogs,t=>t.id||t.date+'-'+t.clientId),
+    _batch('hpRenters',hpRenters,r=>r.id),_batch('hpRecords',hpRecords,r=>r.id)]); }
+  // 🏘️ Housing Pilot: one renter or record at a time (merge, like the other stores). pushAll catches up after being offline.
+  async function hpSave(colName, docData) { if(!db) throw new Error('Not connected to the cloud'); if(!['hpRenters','hpRecords'].includes(colName)) throw new Error('Unknown store');
+    const clean=_clean(docData); await col(colName).doc(String(clean.id)).set(clean,{merge:true});
+    const map=_syncHash[colName]=_syncHash[colName]||{}; map[String(clean.id)]=_hashOf(clean); _saveHashes(); }
+  async function hpSaveConfig(cfg) { if(!db) throw new Error('Not connected to the cloud'); await col('hpConfig').doc('settings').set(_clean(cfg)); }
   // Safety valve: wipe the fingerprints and force a complete re-upload. Use if
   // a device is ever suspected of being out of step with the cloud.
   async function resyncAll(){
@@ -1343,7 +1365,7 @@ const FSYNC = (() => {
   return { init, isReady, pushAll, pushClients, pushNotes, pushReferrals, pushWorkers, pushTasks, pushAudit, pushBrokerage, deleteDoc, getCfg, saveCfg, showSetupModal, clearConfig,
     storageReady, uploadFile, deleteStorageFile, getStorageURL, pushPolicies,
     pushFpho, pushWalkins, pushCalEvents, pushResources, resyncAll, pushStaff, fetchStaff, staffSyncStatus, queueSms, updateSmsInbox, requestTwilioLink, pushRemovedWorkers, setSmsConfig, setAppConfig, submitIdea, updateIdea,
-    createIntakeForm, updateIntakeForm, cancelIntakeForm, createConsentForm, updateConsentForm, cancelConsentForm, saveCoi, updateCoi };
+    createIntakeForm, updateIntakeForm, cancelIntakeForm, createConsentForm, updateConsentForm, cancelConsentForm, saveCoi, updateCoi, hpSave, hpSaveConfig };
 })();
 
 let clients = DB.load('clients', []);
@@ -1381,11 +1403,16 @@ function saveWorkersList() { DB.save('workersList', workersList); FSYNC.pushWork
 let referrals = DB.load('referrals', []);
 // Shown under Sign Out so anyone can check which build they are running.
 // Bump together with CACHE_NAME in service-worker.js on every release.
-const APP_VERSION = 'v137';
+const APP_VERSION = 'v138';
 function saveReferrals() { DB.save('referrals', referrals); FSYNC.pushReferrals(); }
 let timeLogs = DB.load('timelogs', []);
 let fphoApplications = DB.load('fphoApplications', []);
 let fphoClients = DB.load('fphoClients', []); // separate client roster for the FPHO program
+// 🏘️ Housing Pilot (site/housing-pilot.js + housing-pilot-ui.js) — its own collections, kept apart
+// from client files, case notes, logged time and SEWB episodes of care.
+let hpRenters = DB.load('hpRenters', []);
+let hpRecords = DB.load('hpRecords', []);
+let hpConfig  = DB.load('hpConfig', {}) || {};
 let resources = DB.load('resources', []);
 let smsOutbox = DB.load('smsOutbox', []);     // automatic text requests + results (Cloud Function)
 let smsInbox = DB.load('smsInbox', []) || [];    // 💬 replies from clients (receiveSms Cloud Function)
@@ -1934,7 +1961,7 @@ function showPage(page) {
   setMobTab(page);
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   const items = document.querySelectorAll('.nav-item');
-  const titles = { dashboard:'Dashboard', email:'Email', referrals:'Referral Holding Bay', clients:'Clients', sessions:'Session Log', notes:'All Case Notes', policies:'Policies & Procedures', walkins:'Walk-in Register', sewb:'SEWB Program', aod:'AOD Program', justice:'Justice Program', mensgroup:"Men's Group", cultural:'Cultural Strengthening', disability:'Disability Program', reports:'Reports', calendar:'Calendar', coi:'Conflict of Interest Register', vpr:'Vulnerable Persons Register', auditlog:'Audit Log', settings:'Settings' };
+  const titles = { dashboard:'Dashboard', email:'Email', referrals:'Referral Holding Bay', clients:'Clients', sessions:'Session Log', notes:'All Case Notes', policies:'Policies & Procedures', walkins:'Walk-in Register', sewb:'SEWB Program', aod:'AOD Program', justice:'Justice Program', mensgroup:"Men's Group", cultural:'Cultural Strengthening', disability:'Disability Program', housingpilot:'Housing Pilot', reports:'Reports', calendar:'Calendar', coi:'Conflict of Interest Register', vpr:'Vulnerable Persons Register', auditlog:'Audit Log', settings:'Settings' };
   document.getElementById('page-title').textContent = titles[page] || page;
   items.forEach(el => { if(el.getAttribute('onclick')?.includes(`'${page}'`)) el.classList.add('active'); });
   if (page !== 'auditlog' && page !== currentPage) audit('Page view', titles[page] || page);
@@ -1966,12 +1993,15 @@ function showPage(page) {
   } else if(page === 'referrals') {
     btn.textContent = '➕ New Referral';
     btn.onclick = () => openReferralModal();
+  } else if(page === 'housingpilot') {
+    btn.textContent = '➕ Add a renter';
+    btn.onclick = () => hpEditRenter();
   } else {
     btn.textContent = '➕ New Client';
     btn.onclick = openNewClientModal;
   }
 
-  const pages = { dashboard: renderDashboard, email: renderEmailPage, referrals: renderReferrals, clients: renderClients, closedclients: renderClosedClients, sessions: renderSessions, notes: renderAllNotes, walkins: renderWalkins, sewb: renderSEWB, aod: renderAOD, justice: renderJustice, cultural: renderCultural, mensgroup: renderMensGroup, vpr: renderVprPage, coi: renderCoiPage, disability: renderDisability, workfoundations: renderWorkFoundations, homeownership: renderHomeOwnership, reports: renderReportsPage, calendar: renderCalendarPage, resources: renderResourcesPage, policies: renderPoliciesPage, auditlog: renderAuditLog, settings: renderSettings, chat: renderChatPage };
+  const pages = { dashboard: renderDashboard, email: renderEmailPage, referrals: renderReferrals, clients: renderClients, closedclients: renderClosedClients, sessions: renderSessions, notes: renderAllNotes, walkins: renderWalkins, sewb: renderSEWB, aod: renderAOD, justice: renderJustice, cultural: renderCultural, mensgroup: renderMensGroup, vpr: renderVprPage, coi: renderCoiPage, disability: renderDisability, workfoundations: renderWorkFoundations, homeownership: renderHomeOwnership, housingpilot: renderHousingPilot, reports: renderReportsPage, calendar: renderCalendarPage, resources: renderResourcesPage, policies: renderPoliciesPage, auditlog: renderAuditLog, settings: renderSettings, chat: renderChatPage };
   const fn = pages[page];
   document.getElementById('content').innerHTML = fn ? fn() : '<div class="empty-state"><p>This page could not be opened. Please refresh, or contact your system manager if it keeps happening.</p></div>';
   attachPageEvents(page);
@@ -17318,7 +17348,8 @@ function _resumeTeamSignIn() {
 function _purgeLocalRecords(auditInCloud) {
   clients=[]; notes=[]; timeLogs=[]; referrals=[];
   smsOutbox=[]; smsInbox=[]; smsOptOut=[]; intakeForms=[]; consentForms=[]; coiList=[];   // cloud-held (re-read at next sign-in); they carry client names, numbers, texts and signatures
-  ['clients','notes','timelogs','referrals','fphoApplications','fphoClients','resources','smsOutbox','smsInbox','smsOptOut','intakeForms','consentForms','coi'].forEach(k=>DB.save(k,[]));
+  ['clients','notes','timelogs','referrals','fphoApplications','fphoClients','resources','smsOutbox','smsInbox','smsOptOut','intakeForms','consentForms','coi','hpRenters','hpRecords'].forEach(k=>DB.save(k,[]));
+  DB.save('hpConfig', {});
   // Calendar and walk-in register (client names) are whole lists held in the cloud and re-read at sign-in.
   calEvents=[]; walkins=[]; DB.save('calevents',[]); DB.save('walkins',[]);
   // Audit log: cleared only once every entry is confirmed in the cloud (it is re-read at sign-in).
@@ -17685,7 +17716,7 @@ const RESTRICTABLE_PAGES = {
   referrals:'Referral Holding Bay', clients:'Clients', closedclients:'Closed Clients',
   sessions:'Session Log', sewb:'SEWB Program', aod:'AOD Program', justice:'Justice Program',
   cultural:'Cultural Strengthening', mensgroup:"Men's Group", disability:'Disability Program',
-  workfoundations:'Work Foundations', homeownership:'First Peoples Home Ownership',
+  workfoundations:'Work Foundations', homeownership:'First Peoples Home Ownership', housingpilot:'Housing Pilot',
   policies:'Policies & Procedures', calendar:'Calendar', email:'Email', resources:'Resources', reports:'Reports', vpr:'Vulnerable Persons Register', coi:'Conflict of Interest Register', auditlog:'Audit Log',
 };
 function _myHiddenPages(){

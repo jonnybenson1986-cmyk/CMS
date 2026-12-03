@@ -183,6 +183,28 @@ service cloud.firestore {
       allow update, delete: if isSys(teamId);     // messages are never edited by the app
     }
 
+    // ── 🏘️ Housing Pilot (site/housing-pilot.js) — its own stores, kept apart from client files ──
+    // A renter: their renter ID (WG-01…), name and recruitment. Records: every form, with its kind and
+    // status. Drafts are deleted as tombstones (_deleted), never removed, so nothing comes back.
+    match /teams/{teamId}/hpRenters/{id} {
+      allow read: if inTeam(teamId);
+      allow create, update: if inTeam(teamId) && request.resource.data.renterId is string
+        && request.resource.data.renterId.size() > 0 && request.resource.data.renterId.size() <= 20
+        && request.resource.data.name is string && request.resource.data.name.size() <= 200;
+      allow delete: if false;
+    }
+    match /teams/{teamId}/hpRecords/{id} {
+      allow read: if inTeam(teamId);
+      allow create, update: if inTeam(teamId)
+        && request.resource.data.kind in ['consent', 'reflection', 'phrs', 'journey', 'referral', 'admin', 'endref', 'practice']
+        && request.resource.data.status in ['draft', 'completed']
+        && request.resource.data.answers is map
+        && (request.resource.data.renterId == null || (request.resource.data.renterId is string && request.resource.data.renterId.size() <= 100))
+        && (request.resource.data.kind == 'practice') == (request.resource.data.renterId == null);
+      allow delete: if false;
+    }
+    match /teams/{teamId}/hpConfig/{id}     { allow read, write: if inTeam(teamId); }
+
     // Newly-synced operational stores (QA C4/H5). FPHO holds client records,
     // so reads follow the same signed-in rule; deletes are manager-only.
     match /teams/{teamId}/fpho/{id} {

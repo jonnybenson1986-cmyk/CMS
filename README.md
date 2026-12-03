@@ -41,6 +41,8 @@ site/                       ← the website (all Netlify serves)
   intake/                   Intake form field list + logo, shared with the CMS
   data-health.js            Data Health schema + scoring (what a client file must hold)
   vpr.js                    Vulnerable Persons Register rules (four criteria, consent, revalidation)
+  housing-pilot.js          Housing Pilot rules: forms, consent, schedule, figures, tracker exports
+  housing-pilot-ui.js       Housing Pilot screens (renters, profile, forms, reports, settings)
   consent.html              The client's own consent form, opened from a link (/c#…)
   consent/consent-text.js   The consent wording (informed consent, choices, rights) — one place
   forms/wg-forms.css        The look of the client forms (the Emergency Contacts sheet's style)
@@ -63,7 +65,7 @@ functions-sms/              Text service (handbook, intake links, two-way texts 
 scripts/                    One-off operational scripts
 tests/rules/                Firestore and Storage rules tests (run by the GitHub workflow)
 tests/browser/              End-to-end browser checks against a fake cloud (synthetic data)
-tests/unit/                 Unit tests for site/data-health.js, site/vpr.js and site/teams.js (node --test)
+tests/unit/                 Unit tests for site/data-health.js, site/vpr.js, site/teams.js and site/housing-pilot.js (node --test)
 .github/workflows/          Tests and publishes the Firestore rules
 
 docs/TEAMS.md               Teams: Worn Gundidj, the Spare team and the Test team
@@ -345,6 +347,43 @@ or the **✍️ Consent forms** section of the file.
   (the deploy workflow does it when this is merged to `main`).
 * Printed intake and signed consent use the look of the *Emergency Contacts &
   Supports* sheet (`site/forms/wg-forms.css` for the client pages).
+
+## 🏘️ Housing Pilot
+
+A separate section (menu → Programs → **Housing Pilot**) for the pilot in which Worn Gundidj takes on
+some tenancy management alongside COPL. It is built from the evaluation pack ("Pilot Evaluation Tools –
+Early Stages", Tools 1–5) and the data tracker. It is **kept apart from the rest of the CMS**: its own
+collections (`hpRenters`, `hpRecords`, `hpConfig`), no case notes, no logged time, and nothing counted
+toward SEWB episodes of care. `site/housing-pilot.js` holds the rules (forms, consent, schedule, figures,
+exports; unit-tested in `tests/unit/housing-pilot.test.js`). `site/housing-pilot-ui.js` holds the screens.
+
+- **Renters:** add a renter (next renter ID, WG-01…), with recruitment details: site, how approached,
+  first response, opt-in decision and reasons. The ID-to-name key stays in the CMS.
+- **Profile:** must-haves (Tool 1), what's due (first picture and journey plan 1 by 6 weeks; journey plans
+  2–3, the end survey and the end reflection from the Pilot start date), and one section per form:
+  - Consent record (Form 1)
+  - Reflection record (Form 2, every contact)
+  - Housing survey (Form 3, the 15 PHRS questions)
+  - Healing journey plan page (Form 4)
+  - Referral
+  - COPL data
+  - End reflection (4b)
+
+  Each form is **Draft** or **Completed**, with who and when, and an edit history. Drafts are deleted as
+  tombstones.
+- **Practice reflections** (Tool 4a): whole caseload, counted against "fortnightly for months 0–3, then
+  monthly".
+- **Reports:** recruitment funnel, enrolments, contacts (type, who started, issues, caught early),
+  referrals and brokerage, and completion rates. Filter by week, month, quarter, financial year or custom
+  dates, by worker and by renter. Print/PDF and **one CSV per tracker tab** (Recruitment, Contacts,
+  Referrals, PHRS, Admin data), with the spreadsheet's columns.
+- **Ground rules built in:**
+  - Everything that leaves a profile uses the renter ID only.
+  - Contacts, referrals and survey answers go into the downloads only from the date the renter
+    consented (survey answers also need survey consent). Housing office data needs COPL-records consent.
+  - A change of mind stops everything from that date.
+  - Survey results are shown for the group only, and hidden under 5 renters.
+  - Every export is audited.
 
 ## Publishing and texts
 
