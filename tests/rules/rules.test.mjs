@@ -96,6 +96,30 @@ for (const file of Object.keys(RULES)) {
   // two-way texts: a worker's message carries its words — but never a number, and only kind "message" may have words
   const msg = { kind: 'message', clientId: 'c1', requestedBy: 'u-wkr', requestedByName: 'Sam', requestedAt: '2026-11-23T10:00:00Z', body: 'Hi Jordan, see you at 2pm' };
   await check(f + ' two-way: staff can send a client a message', assertSucceeds(addDoc(collection(wkr, T + '/smsOutbox'), msg)));
+  // 🏘️ Housing Pilot
+  const hpRec = { id: 'h1', kind: 'reflection', renterId: 'r1', status: 'draft', answers: { date: '2026-12-01' }, createdBy: 'Sam' };
+  await check(f + ' Housing Pilot: staff can add a renter and save a form', Promise.all([
+    assertSucceeds(setDoc(doc(wkr, T + '/hpRenters/r1'), { id: 'r1', renterId: 'WG-01', name: 'Synthetic Renter' })),
+    assertSucceeds(setDoc(doc(wkr, T + '/hpRecords/h1'), hpRec)),
+    assertSucceeds(setDoc(doc(wkr, T + '/hpRecords/p1'), { ...hpRec, id: 'p1', kind: 'practice', renterId: null })),
+    assertSucceeds(setDoc(doc(wkr, T + '/hpConfig/settings'), { startDate: '2026-10-01', prefix: 'WG-' })),
+  ]));
+  await check(f + ' Housing Pilot: unknown kinds/statuses, missing answers, and practice tied to a renter are refused', Promise.all([
+    assertFails(setDoc(doc(wkr, T + '/hpRecords/x1'), { ...hpRec, kind: 'casenote' })),
+    assertFails(setDoc(doc(wkr, T + '/hpRecords/x2'), { ...hpRec, status: 'final' })),
+    assertFails(setDoc(doc(wkr, T + '/hpRecords/x3'), (({ answers, ...r }) => r)(hpRec))),
+    assertFails(setDoc(doc(wkr, T + '/hpRecords/x4'), { ...hpRec, kind: 'practice' })),
+    assertFails(setDoc(doc(wkr, T + '/hpRecords/x5'), { ...hpRec, renterId: null })),
+    assertFails(setDoc(doc(wkr, T + '/hpRenters/x6'), { id: 'x6', name: 'No ID' })),
+  ]));
+  await check(f + ' Housing Pilot: records and renters are never deleted (drafts become tombstones)', Promise.all([
+    assertFails(deleteDoc(doc(wkr, T + '/hpRecords/h1'))), assertFails(deleteDoc(doc(wkr, T + '/hpRenters/r1'))),
+    assertSucceeds(updateDoc(doc(wkr, T + '/hpRecords/h1'), { _deleted: true })),
+  ]));
+  await check(f + ' Housing Pilot: signed-out sessions can\'t read or write', Promise.all([
+    assertFails(getDoc(doc(anon, T + '/hpRenters/r1'))), assertFails(getDoc(doc(anon, T + '/hpRecords/h1'))),
+    assertFails(setDoc(doc(anon, T + '/hpRenters/r9'), { id: 'r9', renterId: 'WG-09', name: 'x' })),
+  ]));
   await check(f + ' text all clients: a message can carry its broadcast id', assertSucceeds(addDoc(collection(wkr, T + '/smsOutbox'), { ...msg, broadcastId: 'bc-20261202-ab12' })));
   await check(f + ' text all clients: only on a message, and only a short id', Promise.all([
     assertFails(addDoc(collection(wkr, T + '/smsOutbox'), { ...ok, broadcastId: 'bc-20261202-ab12' })),
